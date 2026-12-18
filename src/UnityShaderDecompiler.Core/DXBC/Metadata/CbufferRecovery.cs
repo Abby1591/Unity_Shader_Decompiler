@@ -29,7 +29,11 @@ public static class CbufferRecovery
                 var key = (stage.Name, recordIndex);
                 if (!cache.TryGetValue(key, out var layout))
                 {
-                    layout = Resolve(record, pass.ConstantBuffers, stage.Name);
+                    JsonElement commonBindings = default;
+                    if (passJson.TryGetProperty("commonConstantBufferBindings", out var commonStages) &&
+                        commonStages.ValueKind == JsonValueKind.Object)
+                        commonStages.TryGetProperty(stage.Name, out commonBindings);
+                    layout = Resolve(record, pass.ConstantBuffers, stage.Name, commonBindings);
                     cache[key] = layout;
                 }
                 pass.ProgramConstantBuffers[(stage.Name, index)] = layout;
@@ -48,15 +52,33 @@ public static class CbufferRecovery
     // Common records contribute members only by matching buffer NAME, never
     // by their (potentially different) slot. $Globals is implicit at b0 in
     // these exports; require matching common b0 metadata before inferring it.
-    public static List<CbufferMetadata> Resolve(JsonElement record, IEnumerable<CbufferMetadata> common, string stage)
+    public static List<CbufferMetadata> Resolve(JsonElement record, IEnumerable<CbufferMetadata> common, string stage, JsonElement commonBindings = default)
     {
         var result = new List<CbufferMetadata>();
         var shared = common.Where(c => c.Stage == stage || c.Stage == "").ToList();
         var definitions = Array(record, "constantBuffers").Where(b => BufferName(Name(b))).ToList();
         var rawBindings = Array(record, "constantBufferBindings")
             .Select(b => (Name: Name(b), Slot: Int(b, "slot"))).Where(b => b.Slot >= 0).Distinct().ToList();
+        // 02D.9: common Unity bindings may name a buffer whose entire
+        // definition is in the binary record. Keep the explicit program-local
+        // binding authoritative, including invalid/ambiguous claims. A common
+        // binding may fill only an unclaimed name AND slot, and only when the
+        // local record contains exactly one matching definition.
+        var sharedBindings = commonBindings.ValueKind == JsonValueKind.Array
+            ? commonBindings.EnumerateArray().Select(b => (Name: Name(b), Slot: Int(b, "slot")))
+                .Where(b => b.Slot >= 0 && b.Slot < 14).Distinct().ToList()
+            : new List<(string Name, int Slot)>();
         var binds = rawBindings.Where(b => BufferName(b.Name)).ToList();
+        foreach (var b in sharedBindings)
+        {
+            if (!BufferName(b.Name) || sharedBindings.Count(w => w.Slot == b.Slot) != 1 ||
+                sharedBindings.Count(w => w.Name == b.Name) != 1 ||
+                rawBindings.Any(w => w.Slot == b.Slot || w.Name == b.Name) ||
+                definitions.Count(w => Name(w) == b.Name) != 1) continue;
+            binds.Add(b);
+        }
         if (!rawBindings.Any(b => b.Slot == 0 || b.Name == "$Globals") &&
+            !sharedBindings.Any(b => b.Slot == 0 || b.Name == "$Globals") &&
             definitions.Any(b => Name(b) == "$Globals") && shared.Any(b => b.Name == "$Globals" && b.Slot == 0))
             binds.Add(("$Globals", 0));
         foreach (var bind in binds)

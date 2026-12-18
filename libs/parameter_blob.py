@@ -111,6 +111,31 @@ def valid_name(name):
     return isinstance(name, str) and re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*', name) is not None
 
 
+def common_cbuffer_bindings(common, names):
+    """Preserve explicit scalar cbuffer bindings, including name-only layouts.
+
+    Never infer a slot from definition order. Ambiguous names/slots and
+    unsupported array bindings are excluded, not silently reassigned.
+    """
+    candidates = []
+    for b in common.get('m_ConstantBufferBindings', []) or []:
+        name, slot = names.get(b.get('m_NameIndex')), b.get('m_Index')
+        if type(slot) is int and 0 <= slot < 14:
+            candidates.append((name, slot, b.get('m_ArraySize', 1)))
+    result = []
+    for name, slot, count in candidates:
+        if not (name == '$Globals' or valid_name(name)) or type(count) is not int or count != 1:
+            continue
+        if any(other_slot == slot and (other_name != name or other_count != 1)
+               or other_name == name and other_slot != slot
+               for other_name, other_slot, other_count in candidates):
+            continue
+        entry = dict(name=name, slot=slot)
+        if entry not in result:
+            result.append(entry)
+    return sorted(result, key=lambda x: x['slot'])
+
+
 def attach_parameter_metadata(raw, metadata, blob):
     """Associate records only with matching DX11 program indices in the selected blob.
 
@@ -125,9 +150,11 @@ def attach_parameter_metadata(raw, metadata, blob):
         for source_pass, dest_pass in zip(source_ss.get('m_Passes', []), dest_ss['passes']):
             names = {v: k for k, v in (source_pass.get('m_NameIndices') or {}).items()}
             pass_maps = {}
+            common_cb_maps = {}
             for stage in ('Vertex','Fragment','Geometry','Hull','Domain'):
                 prog = source_pass.get('m_Prog' + stage) or {}
                 common = []
+                common_cb = common_cbuffer_bindings(prog.get('m_CommonParameters') or {}, names)
                 for t in (prog.get('m_CommonParameters') or {}).get('m_TextureParams', []) or []:
                     name, slot = names.get(t.get('m_NameIndex')), t.get('m_Index')
                     if valid_name(name) and type(slot) is int and slot >= 0:
@@ -188,7 +215,13 @@ def attach_parameter_metadata(raw, metadata, blob):
                 if stage_map:
                     pass_maps[stage] = stage_map
                     refs += len(stage_map)
+                    if common_cb:
+                        common_cb_maps[stage] = common_cb
             dest_pass['programBindings'] = pass_maps
+            if common_cb_maps:
+                dest_pass['commonConstantBufferBindings'] = common_cb_maps
+            else:
+                dest_pass.pop('commonConstantBufferBindings', None)
     metadata['parameterRecords'] = records
     metadata['parameterRecordFailures'] = failures
     return len(records), len(failures), refs
