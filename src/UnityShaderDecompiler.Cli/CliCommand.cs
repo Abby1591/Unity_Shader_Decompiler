@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 using System.CommandLine;
 using System.CommandLine.Parsing;
 
@@ -10,7 +11,7 @@ public static class CliCommand
         RootCommand command = new("Decompile Unity DXBC shaders to ShaderLab/HLSL")
         {
             CliOptions.InputPath, CliOptions.OutRoot, CliOptions.FailOnError,
-            CliOptions.DumpStages, CliOptions.DumpKeywords, CliOptions.SaveSubprograms,
+            CliOptions.DumpStages, CliOptions.DumpKeywords, CliOptions.SaveSubprograms, CliOptions.CompactLog,
             CliOptions.NoFuseTemps, CliOptions.NoSurfaceShaders, CliOptions.KeepPasses,
             CliOptions.KeepRegisterBindings, CliOptions.RunSpecTests, CliOptions.VerifySignatures,
             CliOptions.StripSurvivors, CliOptions.RecompileVerify, CliOptions.RecompileVerifyAll,

@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 using System;
 using System.CommandLine;
 using System.IO;
@@ -11,6 +12,9 @@ internal class Program
 {
     static int Main(string[] args)
     {
+        // ShaderLab/HLSL numeric literals must use a decimal point.
+        System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         RootCommand command = CliCommand.Create();
         command.SetAction(Run);
         return command.Parse(args).Invoke();
@@ -146,6 +150,7 @@ internal class Program
             KeepPasses = args.GetValue(CliOptions.KeepPasses),
             KeepRegisterBindings = args.GetValue(CliOptions.KeepRegisterBindings),
             Verbose = true,
+            CompactLog = args.GetValue(CliOptions.CompactLog),
         };
 
         Decompiler.Decompile(project, decompileOptions);

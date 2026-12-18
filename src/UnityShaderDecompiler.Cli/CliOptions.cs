@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 using System.CommandLine;
 
 namespace UnityShaderDecompiler.Cli;
@@ -19,6 +20,11 @@ public static class CliOptions
     public static Option<bool> FailOnError { get; } = new("--fail-on-error")
     {
         Description = "Stop as soon as a subprogram encounters a decompilation error"
+    };
+
+    public static Option<bool> CompactLog { get; } = new("--compact-log")
+    {
+        Description = "Omit full IR and instruction dumps; keep progress, warnings and errors"
     };
 
     public static Option<bool> DumpStages { get; } = new("--dump-stages")

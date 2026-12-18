@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -49,6 +50,9 @@ public sealed class DecompileOptions
 
     /// <summary>Emit progress and diagnostics to stdout.</summary>
     public bool Verbose { get; init; } = true;
+
+    /// <summary>Skip large diagnostic dumps but retain warnings and progress.</summary>
+    public bool CompactLog { get; init; }
 }
 
 /// <summary>One subprogram that produced an HLSL function.</summary>
@@ -248,16 +252,20 @@ public static class Decompiler
                     }
                 }
 
-                log.WriteLine("IR (post-optimization, pattern-recognized, metadata-bound)");
-                log.WriteLine("------------------------------------------------------------");
-
-                foreach (var block in pipelineResult.Blocks)
+                if (!options.CompactLog)
                 {
-                    foreach (var stmt in block.Statements)
-                        log.WriteLine(stmt);
-                }
+                    log.WriteLine("IR (post-optimization, pattern-recognized, metadata-bound)");
+                    log.WriteLine("------------------------------------------------------------");
 
-                log.WriteLine();
+                    foreach (var block in pipelineResult.Blocks)
+                    {
+                        foreach (var stmt in block.Statements)
+                            log.WriteLine(stmt);
+                    }
+
+                    log.WriteLine();
+
+                }
 
                 if (!pipelineResult.SsaVerification.IsValid)
                 {
@@ -298,14 +306,18 @@ public static class Decompiler
                     log.WriteLine($"Shader Version Token : 0x{dxbcFile.Shader.VersionToken:X8}");
                     log.WriteLine($"Instruction DWORDs   : {dxbcFile.Shader.DeclaredDwordCount}");
                     log.WriteLine();
-                    log.WriteLine("Instructions");
-                    log.WriteLine("------------");
-
-                    foreach (var inst in dxbcFile.Shader.Instructions)
+                    if (!options.CompactLog)
                     {
-                        log.WriteLine($"{inst.Name,-20} Length={inst.Length}");
-                        foreach (var operand in inst.Operands)
-                            log.WriteLine(operand);
+                        log.WriteLine("Instructions");
+                        log.WriteLine("------------");
+
+                        foreach (var inst in dxbcFile.Shader.Instructions)
+                        {
+                            log.WriteLine($"{inst.Name,-20} Length={inst.Length}");
+                            foreach (var operand in inst.Operands)
+                                log.WriteLine(operand);
+                        }
+
                     }
 
                     foreach (var warning in dxbcFile.Shader.Warnings)
@@ -381,6 +393,7 @@ public static class Decompiler
         // Stage 2b — recover the pass each candidate belongs to from the
         // serialization order and emit one pass per distinct compiled
         // (vertex, fragment) variant pair.
+        log.WriteLine($"Collected {candidates.Count} HLSL stage candidates from {program.entries.Length} subprogram entries.");
         BuildVariantPasses(astShader, allPasses, candidates, log);
 
         ApplyGrabTextures(astShader);
@@ -729,6 +742,10 @@ public static class Decompiler
             }
 
             bool emitBodies = keywordSets.Count <= MaxEmittedVariantBodies;
+            if (!emitBodies)
+                log.WriteLine($"WARNING: Pass '{pass.Name}' has {keywordSets.Count} keyword sets; " +
+                    $"only the base body is emitted (limit {MaxEmittedVariantBodies}). " +
+                    "Other permutations are not faithfully reconstructed.");
             foreach (var (key, keywords) in keywordSets)
             {
                 if (key == baseKey)
