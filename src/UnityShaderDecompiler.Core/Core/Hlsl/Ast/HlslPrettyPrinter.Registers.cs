@@ -247,68 +247,90 @@ public static partial class HlslPrettyPrinter
 
         if (reg.Indices.Count >= 2
             && ctx.Cbuffers.TryGetValue((int)reg.Indices[0], out CbufferMetadata? cb)
-            && ResolveCbufferRead(cb, reg) is { } named)
-        {
-            // Try exact match first.
-            if (ctx.CbufferVarRenames.TryGetValue(named, out string? renamed))
-                return renamed;
-
-            // Try prefix match: ResolveCbufferRead may return
-            // "varName.swizzle" but the rename map stores bare "varName".
-            foreach (var (old, fresh) in ctx.CbufferVarRenames)
-            {
-                if (named == old || named.StartsWith(old + ".") || named.StartsWith(old + "["))
-                    return named.Replace(old, fresh);
-            }
-
+            && ResolveCbufferRead(cb, reg, renames: ctx.CbufferVarRenames) is { } named)
             return named;
-        }
 
         return CbufferElementName(reg, ctx) + MaskOrSwizzleSuffix(reg);
     }
 
-    // Maps a cbN[reg] register read (plus its component swizzle) onto a
-    // metadata variable by byte range, producing the HLSL identifier:
-    //   - whole-variable read            -> bare name (_M_map_ST)
-    //   - partial vector read            -> name + relative swizzle (_Color.xz)
-    //   - matrix row read                -> name[row] (+ swizzle)
-    // Array variables defer to the cbN_values fallback.
-    // Returns null when no listed variable covers the read (partial layout).
-    internal static string? ResolveCbufferRead(CbufferMetadata cb, IRRegister reg)
+    // Preserve the old single-member path; if a packed register read spans
+    // several members, resolve each lane independently from the same layout.
+    // Do not assume padding is a variable, or invent an unbound value.
+    // The naming heuristic can opt out of constructors: it needs identifiers.
+    internal static string? ResolveCbufferRead(CbufferMetadata cb, IRRegister reg,
+        bool allowComposite = true, IReadOnlyDictionary<string, string>? renames = null)
     {
         if (reg.Indices.Count < 2 || reg.RelativeIndices.Any(r => r is not null)) return null;
         int[] comps = ReadComponentIndices(reg).ToArray();
-        if (comps.Length == 0) return null;
+        if (comps.Length == 0 || comps.Any(c => c < 0 || c > 3)) return null;
         long slotStart = (long)reg.Indices[1] * 16;
         foreach (var v in cb.Variables.OrderBy(x => x.SizeBytes))
         {
-            if (v.Offset < 0 || v.SizeBytes <= 0) continue;
-            bool matrix = v.IsMatrix || v.RowCount > 0;
-            int width = matrix ? 4 : Math.Clamp(v.Dim, 1, 4);
-            int stride = matrix ? v.Rows * 16 : 16;
-            var offsets = comps.Select(c => slotStart + c * 4 - v.Offset).ToArray();
-            if (offsets.Any(o => o < 0 || o >= v.SizeBytes)) continue;
-            int arrayIndex = 0;
-            if (v.ArraySize > 0)
-            {
-                arrayIndex = (int)(offsets[0] / stride);
-                if (arrayIndex >= v.ArraySize || offsets.Any(o => o / stride != arrayIndex)) continue;
-                offsets = offsets.Select(o => o - arrayIndex * stride).ToArray();
-            }
-            string name = v.Name + (v.ArraySize > 0 ? $"[{arrayIndex}]" : "");
-            if (matrix)
-            {
-                int row = (int)(offsets[0] / 16);
-                if (row >= v.Rows || offsets.Any(o => o / 16 != row)) continue;
-                name += $"[{row}]";
-                offsets = offsets.Select(o => o % 16).ToArray();
-            }
-            if (offsets.Any(o => o % 4 != 0 || o / 4 >= width)) continue;
-            var lanes = offsets.Select(o => (int)(o / 4)).ToArray();
-            if (lanes.SequenceEqual(Enumerable.Range(0, width))) return name;
-            return name + "." + string.Concat(lanes.Select(c => ComponentLetters[c]));
+            if (ResolveCbufferMember(v, slotStart, comps) is { } member)
+                return RenameCbufferMember(member, renames);
         }
-        return null;
+
+        if (!allowComposite || comps.Length < 2) return null;
+        // Each read lane must match exactly one real member. Array padding,
+        // holes, and ambiguous layouts keep the existing diagnostic fallback.
+        var values = new List<string>(comps.Length);
+        foreach (int component in comps)
+        {
+            string? value = null;
+            foreach (var v in cb.Variables)
+            {
+                if (ResolveCbufferMember(v, slotStart, new[] { component }) is not { } member) continue;
+                if (value is not null) return null;
+                value = member;
+            }
+            if (value is null) return null;
+            values.Add(RenameCbufferMember(value, renames));
+        }
+        // Metadata in this recovery path describes float scalars/vectors and
+        // matrices; preserve the DXBC lane order, including repeated lanes.
+        return $"float{comps.Length}({string.Join(", ", values)})";
+    }
+
+    private static string RenameCbufferMember(string member, IReadOnlyDictionary<string, string>? renames)
+    {
+        if (renames is null) return member;
+        if (renames.TryGetValue(member, out string? exact)) return exact;
+        foreach (var (old, fresh) in renames)
+            if (member.StartsWith(old + ".", StringComparison.Ordinal) ||
+                member.StartsWith(old + "[", StringComparison.Ordinal))
+                return fresh + member[old.Length..];
+        return member;
+    }
+
+    // Resolve only reads fully contained in one metadata member. For arrays,
+    // padding is excluded; for matrices preserve the existing row convention.
+    private static string? ResolveCbufferMember(CbufferVariableMetadata v, long slotStart, int[] comps)
+    {
+        if (v.Offset < 0 || v.SizeBytes <= 0 || string.IsNullOrEmpty(v.Name)) return null;
+        bool matrix = v.IsMatrix || v.RowCount > 0;
+        int width = matrix ? 4 : Math.Clamp(v.Dim, 1, 4);
+        int stride = matrix ? v.Rows * 16 : 16;
+        var offsets = comps.Select(c => slotStart + c * 4 - v.Offset).ToArray();
+        if (offsets.Any(o => o < 0 || o >= v.SizeBytes)) return null;
+        int arrayIndex = 0;
+        if (v.ArraySize > 0)
+        {
+            arrayIndex = (int)(offsets[0] / stride);
+            if (arrayIndex >= v.ArraySize || offsets.Any(o => o / stride != arrayIndex)) return null;
+            offsets = offsets.Select(o => o - arrayIndex * stride).ToArray();
+        }
+        string name = v.Name + (v.ArraySize > 0 ? $"[{arrayIndex}]" : "");
+        if (matrix)
+        {
+            int row = (int)(offsets[0] / 16);
+            if (row >= v.Rows || offsets.Any(o => o / 16 != row)) return null;
+            name += $"[{row}]";
+            offsets = offsets.Select(o => o % 16).ToArray();
+        }
+        if (offsets.Any(o => o % 4 != 0 || o / 4 >= width)) return null;
+        var lanes = offsets.Select(o => (int)(o / 4)).ToArray();
+        if (lanes.SequenceEqual(Enumerable.Range(0, width))) return name;
+        return name + "." + string.Concat(lanes.Select(c => ComponentLetters[c]));
     }
 
     // Component indices the read touches, in order (with repeats for a
