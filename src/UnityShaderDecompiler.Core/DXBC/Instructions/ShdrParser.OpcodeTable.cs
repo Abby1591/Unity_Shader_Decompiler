@@ -118,6 +118,7 @@ public partial class ShdrParser
         { 109, new() { Opcode = Opcode.Gather4, Name = "gather4", OperandCount = 4 } },
         { 110, new() { Opcode = Opcode.SamplePos, Name = "sample_pos", OperandCount = 3 } },
         { 111, new() { Opcode = Opcode.SampleInfo, Name = "sample_info", OperandCount = 2 } },
+        { 113, new() { Opcode = Opcode.HSDecls, Name = "hs_decls", OperandCount = 0 } },
         { 114, new() { Opcode = Opcode.HSControlPointPhase, Name = "hs_control_point_phase", OperandCount = 0 } },
         { 115, new() { Opcode = Opcode.HSForkPhase, Name = "hs_fork_phase", OperandCount = 0 } },
         { 116, new() { Opcode = Opcode.HSJoinPhase, Name = "hs_join_phase", OperandCount = 0 } },

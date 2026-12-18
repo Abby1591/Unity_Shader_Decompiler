@@ -295,5 +295,7 @@ public enum Opcode
     Lrp,
     Saturate,
     DclInputPSSGV,
-    DclInputPSSIV
+    DclInputPSSIV,
+
+    HSDecls, // DXBC opcode 113: hull declaration-region marker
 }

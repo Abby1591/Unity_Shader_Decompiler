@@ -89,6 +89,13 @@ public class GoldenMetadataTests
     public void Fixture_MatchesCheckedInSample(string fixture)
     {
         var result = FixtureCache.Decompile(fixture);
+        // Optional audit artifact. Never modify the reference or the assertion.
+        string? auditDir = Environment.GetEnvironmentVariable("USD_GOLDEN_AUDIT_DIR");
+        if (!string.IsNullOrWhiteSpace(auditDir))
+        {
+            Directory.CreateDirectory(auditDir);
+            File.WriteAllText(Path.Combine(auditDir, fixture + ".shader"), result.ShaderText);
+        }
         string golden = Path.Combine(TestPaths.RepoRoot, "samples", fixture + ".shader");
 
         if (!File.Exists(golden))

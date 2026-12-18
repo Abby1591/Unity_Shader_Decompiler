@@ -428,6 +428,10 @@ public partial class IRBuilder
 
             // ===================== hull shader =====================
 
+            // This marker starts the hull declaration region. Individual
+            // declarations already populate program.Declarations; it has no
+            // executable IR or control-point/fork/join phase to lower.
+            case Opcode.HSDecls: break;
             case Opcode.HSControlPointPhase: BuildHSControlPointPhase(program, instruction); break;
             case Opcode.HSForkPhase: BuildHSForkPhase(program, instruction); break;
             case Opcode.HSJoinPhase: BuildHSJoinPhase(program, instruction); break;

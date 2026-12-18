@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -87,7 +88,7 @@ public static partial class HlslPrettyPrinter
         HlslPropertyKind.Color => "Color",
         HlslPropertyKind.Vector => "Vector",
         HlslPropertyKind.Float => "Float",
-        HlslPropertyKind.Range when p.Range is { } r => $"Range({r.Min}, {r.Max})",
+        HlslPropertyKind.Range when p.Range is { } r => FormattableString.Invariant($"Range({r.Min}, {r.Max})"),
         // Range with no recovered bounds (metadata carried no default value,
         // so min/max slots are absent) — emit as Float rather than
         // fabricate a (0,1) that might be wrong.
@@ -115,8 +116,8 @@ public static partial class HlslPrettyPrinter
             float x = p.DefaultComponents[0], y = p.DefaultComponents[1],
                   z = p.DefaultComponents[2], w = p.DefaultComponents[3];
             return p.Kind is HlslPropertyKind.Color or HlslPropertyKind.Vector
-                ? $"({x},{y},{z},{w})"
-                : x.ToString();
+                ? FormattableString.Invariant($"({x},{y},{z},{w})")
+                : x.ToString(CultureInfo.InvariantCulture);
         }
 
         if (p.DefaultValue is not { } dv || dv.ValueKind != JsonValueKind.Object)
@@ -128,8 +129,8 @@ public static partial class HlslPrettyPrinter
         double W() => dv.TryGetProperty("w", out var w) ? w.GetDouble() : 0;
 
         return p.Kind is HlslPropertyKind.Color or HlslPropertyKind.Vector
-            ? $"({X()},{Y()},{Z()},{W()})"
-            : X().ToString();
+            ? FormattableString.Invariant($"({X()},{Y()},{Z()},{W()})")
+            : X().ToString(CultureInfo.InvariantCulture);
     }
 
     // ---------- Stage 5: SubShader ----------
@@ -358,9 +359,9 @@ public static partial class HlslPrettyPrinter
             || s.PropertyRefs.ContainsKey("offsetFactor")
             || s.PropertyRefs.ContainsKey("offsetUnits"))
             sb.Append("            Offset ")
-              .Append(StateValue(s, "offsetFactor", s.OffsetFactor.ToString()))
+              .Append(StateValue(s, "offsetFactor", s.OffsetFactor.ToString(CultureInfo.InvariantCulture)))
               .Append(", ")
-              .Append(StateValue(s, "offsetUnits", s.OffsetUnits.ToString())).Append('\n');
+              .Append(StateValue(s, "offsetUnits", s.OffsetUnits.ToString(CultureInfo.InvariantCulture))).Append('\n');
 
         if (s.Blend.SrcBlend != HlslBlendMode.One || s.Blend.DstBlend != HlslBlendMode.Zero
             || s.PropertyRefs.ContainsKey("blend.srcBlend")
