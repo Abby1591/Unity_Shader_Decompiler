@@ -557,6 +557,7 @@ public abstract class IRExpression
         SamplePos,
         BufInfo,
         CheckAccessFullyMapped,
+        LoadStructured, // separate element index and byte offset
     }
 
     public sealed class TextureOperationExpression : IRExpression

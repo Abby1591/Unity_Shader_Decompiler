@@ -979,6 +979,10 @@ public static partial class HlslPrettyPrinter
             };
             return ResolveComponent(r, source, ctx);
         }
+        // A scalar structured load can broadcast into any destination lane.
+        if (inner is IRExpression.TextureOperationExpression { Operation: IRExpression.TextureOperation.LoadStructured }
+            && ExpressionWidth(inner, ctx) == 1)
+            return RenderExpression(inner, ctx);
         return $"({RenderExpression(expr, ctx)}).{ComponentLetters[component]}";
     }
 
@@ -1030,6 +1034,8 @@ public static partial class HlslPrettyPrinter
         IRExpression.DotProductExpression => 1,
         IRExpression.SwizzleExpression s => Math.Max(1, s.Components.Count),
         IRExpression.MatrixVectorMultiplyExpression mv => Math.Max(1, mv.Rows.Count),
+        IRExpression.TextureOperationExpression { Operation: IRExpression.TextureOperation.LoadStructured } structured
+            => StructuredLoadWidth(structured, ctx),
         IRExpression.TextureOperationExpression tex => TextureOpWidth(tex.Operation),
         _ => 1,
     };
@@ -1686,6 +1692,8 @@ public static partial class HlslPrettyPrinter
     // needed fixing up from the debug ToString().
     private static string RenderTextureOp(IRExpression.TextureOperationExpression tex, PrintContext ctx)
     {
+        if (tex.Operation == IRExpression.TextureOperation.LoadStructured)
+            return RenderStructuredLoad(tex, ctx);
         string resource = RenderRegisterRead(tex.Resource, ctx);
         string? sampler = tex.Sampler is null ? null : RenderRegisterRead(tex.Sampler, ctx);
         string? coord = tex.Coordinates is null ? null : RenderExpression(tex.Coordinates, ctx);

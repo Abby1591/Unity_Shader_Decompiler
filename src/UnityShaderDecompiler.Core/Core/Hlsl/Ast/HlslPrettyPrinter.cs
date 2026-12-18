@@ -297,7 +297,14 @@ public static partial class HlslPrettyPrinter
         var stageInterpolators = new Dictionary<string, string>();
 
         foreach (HlslStructNode s in structs)
-            PrintStruct(sb, s);
+        {
+            // Integer varyings between rasterizing stages and a fragment
+            // shader must not be interpolated. Do not mark vertex inputs or
+            // fragment render-target outputs as varying fields.
+            bool varying = s.Name == vertex?.OutputStruct?.Name || s.Name == fragment?.InputStruct?.Name
+                || s.Name == geometry?.OutputStruct?.Name || s.Name == domain?.OutputStruct?.Name;
+            PrintStruct(sb, s, varying);
+        }
 
         if (vertex is not null)
         {
@@ -756,12 +763,14 @@ public static partial class HlslPrettyPrinter
 
     // ---------- Stage 8: Structs ----------
 
-    private static void PrintStruct(StringBuilder sb, HlslStructNode s)
+    private static void PrintStruct(StringBuilder sb, HlslStructNode s, bool varying)
     {
         sb.Append("            struct ").Append(s.Name).Append("\n            {\n");
         foreach (HlslFieldNode f in s.Fields)
         {
-            sb.Append("                ").Append(f.TypeHint).Append(' ').Append(f.Name);
+            sb.Append("                ");
+            if (varying && IsIntegerUserVarying(f)) sb.Append("nointerpolation ");
+            sb.Append(f.TypeHint).Append(' ').Append(f.Name);
             if (f.ArraySize > 0)
                 sb.Append('[').Append(f.ArraySize).Append(']');
             sb.Append(" : ").Append(f.Semantic).Append(";\n");

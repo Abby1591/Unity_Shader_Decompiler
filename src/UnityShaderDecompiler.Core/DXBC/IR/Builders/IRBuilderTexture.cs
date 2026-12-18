@@ -96,19 +96,14 @@ public partial class IRBuilder
     // ld_structured: operand 1 = element index, operand 2 = byte offset within element
     private void BuildLdStructured(IRProgram program, Instruction instruction)
     {
-        IRExpression address =
-            new IRExpression.BinaryExpression
-            {
-                Operation = IRExpression.BinaryOperation.Add,
-                Left = BuildUIntExpression(instruction.Operands[1]),
-                Right = BuildUIntExpression(instruction.Operands[2])
-            };
-
+        // A byte offset is not an element index. Keep both operands through
+        // the expression rewriter; HLSL lowering needs the actual stride.
         BuildTextureOp(
-            program, instruction, IRExpression.TextureOperation.Load,
+            program, instruction, IRExpression.TextureOperation.LoadStructured,
             destination: BuildRegister(instruction.Operands[0]),
             resource: BuildRegister(instruction.Operands[3]),
-            coordinates: address);
+            coordinates: BuildUIntExpression(instruction.Operands[1]),
+            offset: BuildUIntExpression(instruction.Operands[2]));
     }
 
     // ============================================================

@@ -639,12 +639,14 @@ public static class HlslAstBuilder
                         Name = structured.SymbolicName ?? $"t{structured.Slot}",
                         Kind = HlslResourceKind.Texture,
                         Slot = structured.Slot,
-                        // shortcut: only the common float4 stride has a
-                        // known element type; widen when a shader needs
-                        // another stride.
-                        TypeHint = structured.StructureStride == 16
-                            ? "StructuredBuffer<float4>"
-                            : "StructuredBuffer<uint>",
+                        // Provisional element types only for supported
+                        // strides. An arbitrary structure is not a uint.
+                        TypeHint = structured.StructureStride switch
+                        {
+                            4 => "StructuredBuffer<uint>",
+                            16 => "StructuredBuffer<float4>",
+                            _ => null,
+                        },
                     };
                     break;
 
