@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 using UnityShaderDecompiler.Core.DXBC.IR;
 
 namespace UnityShaderDecompiler.Core.DXBC.Instructions;
@@ -159,6 +160,8 @@ private OpcodeInfo DecodeOpcode(uint opcode)
             Opcode.DclResource => false,
             Opcode.DclInput => false,
             Opcode.DclInputPS => false,
+            Opcode.DclInputPSSGV => false,
+            Opcode.DclInputPSSIV => false,
             Opcode.DclInputSVG => false,
             Opcode.DclInputSIV => false,
             Opcode.DclOutput => false,
@@ -637,7 +640,7 @@ private RegisterType DecodeRegisterType(uint type)
                 uint indexType = (token >> 11) & 0x1;
                 instruction.ExtraData.Add(indexType);
             }
-            else if (opcodeValue == 98) // dcl_input_ps: interpolation mode, bits 11-14
+            else if (opcodeValue == 98 || opcodeValue == 100) // pixel input interpolation mode, bits 11-14
             {
                 instruction.Interpolation = (InterpolationMode)((token >> 11) & 0xF);
             }
@@ -689,6 +692,8 @@ private RegisterType DecodeRegisterType(uint type)
                 //----------------------------------------------------------
                 case 96:
                 case 97:
+                case 99:
+                case 100:
                     instruction.ExtraData.Add(reader.ReadUInt32()); // system-value semantic
                     break;
 

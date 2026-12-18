@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 using UnityShaderDecompiler.Core.DXBC.IR;
 
 namespace UnityShaderDecompiler.Core.DXBC.Instructions;
@@ -106,6 +107,8 @@ public partial class ShdrParser
         { 96, new() { Opcode = Opcode.DclInputSVG, Name = "dcl_input_sgv", OperandCount = 1 } },
         { 97, new() { Opcode = Opcode.DclInputSIV, Name = "dcl_input_siv", OperandCount = 1 } },
         { 98, new() { Opcode = Opcode.DclInputPS, Name = "dcl_input_ps", OperandCount = 1 } },
+        { 99, new() { Opcode = Opcode.DclInputPSSGV, Name = "dcl_input_ps_sgv", OperandCount = 1 } },
+        { 100, new() { Opcode = Opcode.DclInputPSSIV, Name = "dcl_input_ps_siv", OperandCount = 1 } },
         { 101, new() { Opcode = Opcode.DclOutput, Name = "dcl_output", OperandCount = 1 } },
         { 103, new() { Opcode = Opcode.DclOutputSIV, Name = "dcl_output_siv", OperandCount = 1 } },
         { 104, new() { Opcode = Opcode.DclTemps, Name = "dcl_temps", OperandCount = 0 } },

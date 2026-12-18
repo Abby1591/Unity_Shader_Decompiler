@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 using UnityShaderDecompiler.Core.DXBC.Instructions;
 
 namespace UnityShaderDecompiler.Core.DXBC.IR;
@@ -192,7 +193,10 @@ public partial class IRBuilder
                 BuildOutput(program, instruction);
                 break;
 
-            case Opcode.DclInputSVG: BuildInputSGV(program, instruction); break;
+            case Opcode.DclInputSVG:
+            case Opcode.DclInputPSSGV:
+            case Opcode.DclInputPSSIV:
+                BuildInputSGV(program, instruction); break;
             case Opcode.DclOutputSIV: BuildOutputSIV(program, instruction); break;
             case Opcode.DclGlobalFlags: BuildGlobalFlags(program, instruction); break;
 

@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 using UnityShaderDecompiler.Core.DXBC.Instructions;
 
 namespace UnityShaderDecompiler.Core.DXBC.IR;
@@ -54,7 +55,8 @@ public partial class IRBuilder
         program.Declarations.Add(
             new IRDeclaration.IRInputDeclaration
             {
-                Register = instruction.Operands[0].RegisterIndex
+                Register = instruction.Operands[0].RegisterIndex,
+                Interpolation = instruction.Interpolation
             });
     }
 
@@ -65,6 +67,7 @@ public partial class IRBuilder
             new IRDeclaration.IRInputDeclaration
             {
                 Register = instruction.Operands[0].RegisterIndex,
+                Interpolation = instruction.Interpolation,
                 SystemValue = instruction.ExtraData.Count > 0
                     ? instruction.ExtraData[0]
                     : 0
