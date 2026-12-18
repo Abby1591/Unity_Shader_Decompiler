@@ -1436,6 +1436,45 @@ public static partial class HlslPrettyPrinter
     // DXBC/HLSL-specific spelling deliberately lives here, not in the IR
     // (see the IRIntrinsic enum's own doc comment) — this is the mapping
     // it was asking for.
+    private static string RenderNumericBitView(IRExpression value, IRValueType target, PrintContext ctx)
+    {
+        // Immediates are 32-bit words. Retype directly, with no numerical cast.
+        if (value is IRExpression.ConstantExpression c &&
+            c.Kind != IRExpression.ConstantExpression.ConstantKind.Double && c.RawValues.Length != 0)
+        {
+            var kind = target switch
+            {
+                IRValueType.Int => IRExpression.ConstantExpression.ConstantKind.Int,
+                IRValueType.UInt => IRExpression.ConstantExpression.ConstantKind.UInt,
+                _ => IRExpression.ConstantExpression.ConstantKind.Float
+            };
+            return HlslLiteralFormatter.Render(new IRExpression.ConstantExpression { Kind = kind, RawValues = c.RawValues });
+        }
+        string text = RenderExpression(value, ctx);
+        // If a comparison was inlined directly, DXBC true is all one bits,
+        // not 1.0f. This only handles the expression, not stored bool masks.
+        if (IsComparisonish(value))
+        {
+            string mask = $"(-({TypeName(IRValueType.Int, ExpressionWidth(value, ctx))})({text}))";
+            return target switch
+            {
+                IRValueType.Int => mask,
+                IRValueType.UInt => $"asuint({mask})",
+                _ => $"asfloat({mask})"
+            };
+        }
+        var actual = IntegerExpressionType(value, ctx);
+        if (actual == target || (target == IRValueType.Float && actual == IRValueType.Unknown)) return text;
+        // Unknown values use the printer's legacy float-backed representation.
+        // Comparison masks and source modifiers need separate recovery passes.
+        return target switch
+        {
+            IRValueType.Int => $"asint({text})",
+            IRValueType.UInt => $"asuint({text})",
+            _ => $"asfloat({text})"
+        };
+    }
+
     private static string RenderIntrinsic(IRExpression.IntrinsicExpression expr, PrintContext ctx)
     {
         string Arg(int n) => RenderExpression(expr.Arguments[n], ctx);
@@ -1450,8 +1489,37 @@ public static partial class HlslPrettyPrinter
             return width > 1 ? $"({type}{width})({Arg(0)})" : $"({type})({Arg(0)})";
         }
 
+        // The signedness comes from the original opcode, never from a
+        // guess based on a tiny float literal or the name of a register.
+        string Signed(int n) => RenderNumericBitView(expr.Arguments[n], IRValueType.Int, ctx);
+        string Unsigned(int n) => RenderNumericBitView(expr.Arguments[n], IRValueType.UInt, ctx);
+        string Convert(string type, string argument)
+        {
+            int width = ExpressionWidth(expr.Arguments[0], ctx);
+            return width > 1 ? $"({type}{width})({argument})" : $"({type})({argument})";
+        }
         switch (expr.Intrinsic)
         {
+            case IRExpression.IRIntrinsic.IAddBits: return $"({Signed(0)} + {Signed(1)})";
+            case IRExpression.IRIntrinsic.ISubBits: return $"({Signed(0)} - {Signed(1)})";
+            case IRExpression.IRIntrinsic.IMulBits: return $"({Signed(0)} * {Signed(1)})";
+            case IRExpression.IRIntrinsic.UMulBits: return $"({Unsigned(0)} * {Unsigned(1)})";
+            case IRExpression.IRIntrinsic.IMadBits: return $"(({Signed(0)} * {Signed(1)}) + {Signed(2)})";
+            case IRExpression.IRIntrinsic.UMadBits: return $"(({Unsigned(0)} * {Unsigned(1)}) + {Unsigned(2)})";
+            case IRExpression.IRIntrinsic.IMinBits: return $"min({Signed(0)}, {Signed(1)})";
+            case IRExpression.IRIntrinsic.IMaxBits: return $"max({Signed(0)}, {Signed(1)})";
+            case IRExpression.IRIntrinsic.UMinBits: return $"min({Unsigned(0)}, {Unsigned(1)})";
+            case IRExpression.IRIntrinsic.UMaxBits: return $"max({Unsigned(0)}, {Unsigned(1)})";
+            case IRExpression.IRIntrinsic.INegBits: return $"(-{Signed(0)})";
+            case IRExpression.IRIntrinsic.SignedToFloat: return Convert("float", Signed(0));
+            case IRExpression.IRIntrinsic.UnsignedToFloat: return Convert("float", Unsigned(0));
+            case IRExpression.IRIntrinsic.FloatToSigned:
+                return Convert("int", RenderNumericBitView(expr.Arguments[0], IRValueType.Float, ctx));
+            case IRExpression.IRIntrinsic.FloatToUnsigned:
+                return Convert("uint", RenderNumericBitView(expr.Arguments[0], IRValueType.Float, ctx));
+            case IRExpression.IRIntrinsic.AsInt: return Signed(0);
+            case IRExpression.IRIntrinsic.AsUInt: return Unsigned(0);
+            case IRExpression.IRIntrinsic.AsFloat: return RenderNumericBitView(expr.Arguments[0], IRValueType.Float, ctx);
             case IRExpression.IRIntrinsic.CastFloat: return Cast("float");
             case IRExpression.IRIntrinsic.CastInt: return Cast("int");
             case IRExpression.IRIntrinsic.CastUInt: return Cast("uint");

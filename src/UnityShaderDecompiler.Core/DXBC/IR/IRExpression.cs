@@ -303,6 +303,23 @@ public abstract class IRExpression
         EvalCentroid,
         EvalSampleIndex,
         EvalSnapped,
+
+        // Recovery 02B.3: preserve the numeric domain of DXBC instructions.
+        IAddBits,
+        ISubBits,
+        IMulBits,
+        IMadBits,
+        IMinBits,
+        IMaxBits,
+        INegBits,
+        UMulBits,
+        UMadBits,
+        UMinBits,
+        UMaxBits,
+        SignedToFloat,
+        UnsignedToFloat,
+        FloatToSigned,
+        FloatToUnsigned,
     }
 
     public sealed class IntrinsicExpression : IRExpression
@@ -321,6 +338,12 @@ public abstract class IRExpression
         public override IRValueType Type =>
             Intrinsic switch
             {
+                IRIntrinsic.IAddBits or IRIntrinsic.ISubBits or IRIntrinsic.IMulBits or IRIntrinsic.IMadBits or IRIntrinsic.IMinBits or IRIntrinsic.IMaxBits or IRIntrinsic.INegBits or IRIntrinsic.FloatToSigned => IRValueType.Int,
+                IRIntrinsic.UMulBits or IRIntrinsic.UMadBits or IRIntrinsic.UMinBits or IRIntrinsic.UMaxBits or IRIntrinsic.FloatToUnsigned => IRValueType.UInt,
+                IRIntrinsic.SignedToFloat or IRIntrinsic.UnsignedToFloat => IRValueType.Float,
+                IRIntrinsic.AsInt => IRValueType.Int,
+                IRIntrinsic.AsUInt => IRValueType.UInt,
+                IRIntrinsic.AsFloat => IRValueType.Float,
                 IRIntrinsic.CastFloat => IRValueType.Float,
                 IRIntrinsic.CastInt   => IRValueType.Int,
                 IRIntrinsic.CastUInt  => IRValueType.UInt,

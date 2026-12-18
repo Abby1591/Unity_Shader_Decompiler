@@ -47,6 +47,7 @@ public static partial class HlslPrettyPrinter
         IRExpression.ConstantExpression { Kind: IRExpression.ConstantExpression.ConstantKind.UInt } => IRValueType.UInt,
         IRExpression.RegisterExpression r => IntegerRegisterType(r.Register, ctx),
         IRExpression.BinaryExpression { Operation: IRExpression.BinaryOperation.UnsignedDivide or IRExpression.BinaryOperation.Modulo } => IRValueType.UInt,
+        IRExpression.IntrinsicExpression i when IsRecoveryIntegerIntrinsic(i.Intrinsic) => i.Type,
         IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.CastInt or IRExpression.IRIntrinsic.AsInt } => IRValueType.Int,
         IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.CastUInt or IRExpression.IRIntrinsic.AsUInt } => IRValueType.UInt,
         IRExpression.SwizzleExpression s => IntegerExpressionType(s.Value, ctx),
@@ -54,6 +55,9 @@ public static partial class HlslPrettyPrinter
             => IntegerExpressionType(c.TrueExpression, ctx),
         _ => IRValueType.Unknown,
     };
+
+    private static bool IsRecoveryIntegerIntrinsic(IRExpression.IRIntrinsic op) => op is
+        IRExpression.IRIntrinsic.IAddBits or IRExpression.IRIntrinsic.ISubBits or IRExpression.IRIntrinsic.IMulBits or IRExpression.IRIntrinsic.IMadBits or IRExpression.IRIntrinsic.IMinBits or IRExpression.IRIntrinsic.IMaxBits or IRExpression.IRIntrinsic.INegBits or IRExpression.IRIntrinsic.UMulBits or IRExpression.IRIntrinsic.UMadBits or IRExpression.IRIntrinsic.UMinBits or IRExpression.IRIntrinsic.UMaxBits or IRExpression.IRIntrinsic.FloatToSigned or IRExpression.IRIntrinsic.FloatToUnsigned;
 
     private static string TypeName(IRValueType type, int width)
     {

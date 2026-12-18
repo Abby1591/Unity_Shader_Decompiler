@@ -729,6 +729,14 @@ public partial class IRBuilder
         {
             IRExpression left = buildOperand(instruction.Operands[swap ? 2 : 1]);
             IRExpression right = buildOperand(instruction.Operands[swap ? 1 : 2]);
+            Func<Operand, IRExpression> signedBuilder = BuildIntExpression;
+            Func<Operand, IRExpression> unsignedBuilder = BuildUIntExpression;
+            if (buildOperand == signedBuilder || buildOperand == unsignedBuilder)
+            {
+                var view = buildOperand == signedBuilder ? IRExpression.IRIntrinsic.AsInt : IRExpression.IRIntrinsic.AsUInt;
+                if (left is not IRExpression.ConstantExpression) left = IntegerNode(view, left);
+                if (right is not IRExpression.ConstantExpression) right = IntegerNode(view, right);
+            }
 
             Emit(program, instruction, new IRExpression.BinaryExpression
             {
