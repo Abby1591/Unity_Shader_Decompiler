@@ -30,6 +30,49 @@ public class RecoveryVariantDedupTests
             HlslPrettyPrinter.RecoveredVariantBodyKey(Body(2)));
     }
 
+    private static string WithLineEndings(string body, string lineEnding) =>
+        body.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace("\n", lineEnding, StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void DeduplicationWorksWithExplicitLineEndings(string lineEnding)
+    {
+        string fallback = WithLineEndings(Body(1), lineEnding);
+        string same = WithLineEndings(Body(2), lineEnding);
+        string different = WithLineEndings(Body(3, "2"), lineEnding);
+        Assert.Equal(HlslPrettyPrinter.RecoveredVariantBodyKey(fallback),
+            HlslPrettyPrinter.RecoveredVariantBodyKey(same));
+        Assert.NotEqual(HlslPrettyPrinter.RecoveredVariantBodyKey(fallback),
+            HlslPrettyPrinter.RecoveredVariantBodyKey(different));
+        var sb = new StringBuilder();
+        Assert.Equal(1, HlslPrettyPrinter.WriteRecoveredVariantBodies(sb,
+            [("defined(A)", same)], fallback));
+        Assert.DoesNotContain("#if", sb.ToString());
+        Assert.EndsWith(fallback, sb.ToString());
+    }
+
+    [Fact]
+    public void MixedLineEndingsDoNotAffectGeneratedTypeComparison()
+    {
+        string lf = WithLineEndings(Body(1), "\n");
+        string crlf = WithLineEndings(Body(2), "\r\n");
+        string mixed = crlf[..^2] + "\n";
+        string key = HlslPrettyPrinter.RecoveredVariantBodyKey(lf);
+        Assert.Equal(key, HlslPrettyPrinter.RecoveredVariantBodyKey(crlf));
+        Assert.Equal(key, HlslPrettyPrinter.RecoveredVariantBodyKey(mixed));
+    }
+
+    [Fact]
+    public void RawFallbackPreservesUnknownIdentifierUseAndLineEndings()
+    {
+        string body = WithLineEndings(
+            Body(1).Replace("o.position = 1;", "o.position = program1Input.Load(0);"),
+            "\r\n");
+        Assert.Equal("raw\0" + body, HlslPrettyPrinter.RecoveredVariantBodyKey(body));
+    }
+
     [Fact]
     public void LiteralAndSemanticDifferencesAreNotMerged()
     {

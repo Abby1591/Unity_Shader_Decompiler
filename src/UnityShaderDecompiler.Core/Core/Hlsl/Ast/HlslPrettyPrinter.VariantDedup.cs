@@ -30,15 +30,18 @@ public static partial class HlslPrettyPrinter
     // Any unfamiliar use keeps the original text as its comparison key.
     internal static string RecoveredVariantBodyKey(string body)
     {
+        // In multiline mode, $ matches before LF, not before CRLF.
+        // Normalize only the comparison input, never the emitted body.
+        string comparisonBody = body.Replace("\r\n", "\n", StringComparison.Ordinal);
         const string generated = @"program[0-9]+(?:Input|Output)";
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (Match m in Regex.Matches(body, @"(?m)^\s*struct (" + generated + @")[ \t]*$"))
+        foreach (Match m in Regex.Matches(comparisonBody, @"(?m)^\s*struct (" + generated + @")[ \t]*$"))
         {
             string name = m.Groups[1].Value;
             if (!names.TryAdd(name, "<recovered-type:" + names.Count + ">")) return "raw\0" + body;
         }
         if (names.Count == 0 || body.Contains("<recovered-type:", StringComparison.Ordinal)) return "raw\0" + body;
-        string key = Regex.Replace(body, @"(?m)^\s*struct (" + generated + @")[ \t]*$", m =>
+        string key = Regex.Replace(comparisonBody, @"(?m)^\s*struct (" + generated + @")[ \t]*$", m =>
             m.Value.Replace(m.Groups[1].Value, names[m.Groups[1].Value], StringComparison.Ordinal));
         // The ordinary vertex/fragment entry-point form emitted by PrintFunction.
         key = Regex.Replace(key, @"(?m)^[ \t]*(?:" + generated + @"|void) (?:vert|frag)\((?:" + generated + @" i)?\)[ \t]*$", m =>
