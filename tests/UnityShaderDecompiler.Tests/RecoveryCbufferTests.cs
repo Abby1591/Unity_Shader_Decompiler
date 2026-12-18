@@ -36,7 +36,7 @@ public class RecoveryCbufferTests
     {
         using var record = JsonDocument.Parse("""
         {"constantBuffers":[{"name":"A","size":16,"variables":[]},{"name":"B","size":16,"variables":[]},
-          {"name":"C","size":16,"variables":[{"name":"_Int","offset":0,"serializedType":1,"rows":1,"columns":1}]}],
+          {"name":"C","size":16,"variables":[{"name":"_Int","offset":0,"serializedType":2,"rows":1,"columns":1}]}],
          "constantBufferBindings":[{"name":"A","slot":1},{"name":"B","slot":1},{"name":"C","slot":2}]}
         """);
         var layout = CbufferRecovery.Resolve(record.RootElement, new List<CbufferMetadata>(), "Vertex");

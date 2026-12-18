@@ -72,13 +72,15 @@ public static class CbufferRecovery
             var localNames = rawVars.Select(Name).ToHashSet(StringComparer.Ordinal);
             foreach (var v in rawVars)
             {
-                // Only confirmed float layouts in this patch. Integers,
-                // booleans, structs, non-4x4 matrices remain unresolved.
-                if (Int(v, "serializedType") != 0) continue;
+                // 02D.5: 32-bit signed integer vectors share the float
+                // byte layout. Other types and integer matrices stay unresolved.
+                int type = Int(v, "serializedType");
+                if (type is not (0 or 1)) continue;
                 int rows = Int(v, "rows"), cols = Int(v, "columns"), count = Int(v, "arraySize", 0);
                 bool matrix = v.TryGetProperty("isMatrix", out var m) && m.ValueKind == JsonValueKind.True;
+                if (matrix && type != 0) continue;
                 if (cols < 1 || cols > 4 || count < 0 || count > 4096 || (matrix ? rows != 4 || cols != 4 : rows != 1)) continue;
-                var member = new CbufferVariableMetadata { Name = Name(v), Offset = Int(v, "offset"), Dim = cols, RowCount = matrix ? rows : 0, IsMatrix = matrix, ArraySize = count };
+                var member = new CbufferVariableMetadata { Name = Name(v), Offset = Int(v, "offset"), SerializedType = type, Dim = cols, RowCount = matrix ? rows : 0, IsMatrix = matrix, ArraySize = count };
                 if (Fits(member, bytes)) vars.Add(member);
             }
             // Common variables may be serialized separately from each record.

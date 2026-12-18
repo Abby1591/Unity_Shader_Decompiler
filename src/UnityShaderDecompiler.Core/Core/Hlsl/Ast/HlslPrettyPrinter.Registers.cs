@@ -267,7 +267,8 @@ public static partial class HlslPrettyPrinter
     // Do not assume padding is a variable, or invent an unbound value.
     // The naming heuristic can opt out of constructors: it needs identifiers.
     internal static string? ResolveCbufferRead(CbufferMetadata cb, IRRegister reg,
-        bool allowComposite = true, IReadOnlyDictionary<string, string>? renames = null)
+        bool allowComposite = true, IReadOnlyDictionary<string, string>? renames = null,
+        IRValueType view = IRValueType.Float)
     {
         if (reg.Indices.Count < 2 || reg.RelativeIndices.Any(r => r is not null)) return null;
         int[] comps = ReadComponentIndices(reg).ToArray();
@@ -276,7 +277,8 @@ public static partial class HlslPrettyPrinter
         foreach (var v in cb.Variables.OrderBy(x => x.SizeBytes))
         {
             if (ResolveCbufferMember(v, slotStart, comps) is { } member)
-                return RenameCbufferMember(member, renames);
+                return allowComposite ? CbufferBitView(RenameCbufferMember(member, renames), v.ScalarType, view)
+                    : RenameCbufferMember(member, renames);
         }
 
         if (!allowComposite || comps.Length < 2) return null;
@@ -290,15 +292,35 @@ public static partial class HlslPrettyPrinter
             {
                 if (ResolveCbufferMember(v, slotStart, new[] { component }) is not { } member) continue;
                 if (value is not null) return null;
-                value = member;
+                value = CbufferBitView(RenameCbufferMember(member, renames), v.ScalarType, view);
             }
             if (value is null) return null;
-            values.Add(RenameCbufferMember(value, renames));
+            values.Add(value);
         }
-        // Metadata in this recovery path describes float scalars/vectors and
-        // matrices; preserve the DXBC lane order, including repeated lanes.
-        return $"float{comps.Length}({string.Join(", ", values)})";
+        // Do not numerically convert mixed int/float members in a constructor.
+        // Each component above is already a bit reinterpretation in the view.
+        return $"{TypeName(view, comps.Length)}({string.Join(", ", values)})";
     }
+
+    private static string CbufferBitView(string value, string scalarType, IRValueType view)
+    {
+        string target = view switch { IRValueType.Int => "int", IRValueType.UInt => "uint", _ => "float" };
+        return scalarType == target ? value : $"as{target}({value})";
+    }
+
+    private static bool IsCbufferWordRead(IRExpression e, PrintContext ctx) => e switch
+    {
+        IRExpression.RegisterExpression r => TypedCbuffer(r.Register, ctx) is not null,
+        IRExpression.SwizzleExpression s => IsCbufferWordRead(s.Value, ctx),
+        _ => false,
+    };
+
+    private static CbufferMetadata? TypedCbuffer(IRRegister r, PrintContext ctx)
+        => r.RegisterType == RegisterType.ConstantBuffer && r.SymbolicName is null
+            && r.Modifier == ShdrParser.OperandModifier.None && r.Indices.Count >= 2
+            && ctx.Cbuffers.TryGetValue((int)r.Indices[0], out var cb)
+            && cb.Variables.Any(v => v.ScalarType == "int") ? cb : null;
+
 
     private static string RenameCbufferMember(string member, IReadOnlyDictionary<string, string>? renames)
     {
@@ -1410,7 +1432,7 @@ public static partial class HlslPrettyPrinter
         if (expr is IRExpression.ConstantExpression c &&
             c.Kind != IRExpression.ConstantExpression.ConstantKind.Double && c.RawValues.Length > 0)
             return HlslLiteralFormatter.RenderUIntBits(c);
-        if (HasRawWordSyntax(expr)) return RenderNumericBitView(expr, IRValueType.UInt, ctx);
+        if (HasRawWordSyntax(expr) || IsCbufferWordRead(expr, ctx)) return RenderNumericBitView(expr, IRValueType.UInt, ctx);
         if (IntegerExpressionType(expr, ctx) == IRValueType.UInt)
             return RenderExpression(expr, ctx);
         if (IsComparisonish(expr)) return RenderNumericBitView(expr, IRValueType.UInt, ctx);
@@ -1468,7 +1490,10 @@ public static partial class HlslPrettyPrinter
         // patterns may already have been folded away by the HLSL compiler.
         if (target is IRValueType.Int or IRValueType.UInt)
         {
-            if (value is IRExpression.SwizzleExpression sw && HasRawWordSyntax(sw.Value))
+            if (value is IRExpression.RegisterExpression r && TypedCbuffer(r.Register, ctx) is { } cb
+                && ResolveCbufferRead(cb, r.Register, renames: ctx.CbufferVarRenames, view: target) is { } typed)
+                return typed;
+            if (value is IRExpression.SwizzleExpression sw && (HasRawWordSyntax(sw.Value) || IsCbufferWordRead(sw.Value, ctx)))
                 return RenderSwizzle(sw, ctx, target);
             if (value is IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.SelectWord } select)
                 return RenderSelectWord(select, ctx, target);

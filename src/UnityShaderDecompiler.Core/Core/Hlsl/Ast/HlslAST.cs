@@ -240,6 +240,7 @@ public sealed class HlslPassNode
     // UsePass reference, or a GrabPass shell).
     public Dictionary<string, List<int>> ProgramIndices { get; } = new();
     public Dictionary<(string Stage, int Index), List<TextureBindingMetadata>> ProgramTextureBindings { get; } = new();
+    public Dictionary<(string Stage, int Index), List<TextureBindingMetadata>> ProgramBufferBindings { get; } = new();
     public Dictionary<(string Stage, int Index), List<CbufferMetadata>> ProgramConstantBuffers { get; } = new();
     public bool UsesRecoveredCbuffers => ProgramConstantBuffers.Count > 0;
     public Dictionary<HlslFunctionNode, Dictionary<(int Slot, string Stage), CbufferMetadata>> FunctionCbuffers { get; } = new();

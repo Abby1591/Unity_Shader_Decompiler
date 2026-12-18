@@ -208,6 +208,8 @@ public sealed class PassMetadata
     // Explicit pass/stage/program mappings exported from Unity parameter records.
     public Dictionary<(string Stage, int Index), List<TextureBindingMetadata>> ProgramTextureBindings { get; } = new();
 
+    public Dictionary<(string Stage, int Index), List<TextureBindingMetadata>> ProgramBufferBindings { get; } = new();
+
     public Dictionary<(string Stage, int Index), List<CbufferMetadata>> ProgramConstantBuffers { get; } = new();
 
     public static PassMetadata From(JsonElement el, JsonElement parameterRecords = default)
@@ -239,10 +241,17 @@ public sealed class PassMetadata
             foreach (var stage in bindings.EnumerateObject())
                 if (stage.Value.ValueKind == JsonValueKind.Object)
                     foreach (var entry in stage.Value.EnumerateObject())
-                        if (int.TryParse(entry.Name, out int index) && entry.Value.ValueKind == JsonValueKind.Object
-                            && entry.Value.TryGetProperty("textures", out var textures) && textures.ValueKind == JsonValueKind.Array)
-                            result.ProgramTextureBindings[(stage.Name, index)] = textures.EnumerateArray()
-                                .Select(TextureBindingMetadata.From).Where(t => t.Slot >= 0 && t.Name.Length > 0).ToList();
+                        if (int.TryParse(entry.Name, out int index) && entry.Value.ValueKind == JsonValueKind.Object)
+                        {
+                            if (entry.Value.TryGetProperty("textures", out var textures) && textures.ValueKind == JsonValueKind.Array)
+                                result.ProgramTextureBindings[(stage.Name, index)] = textures.EnumerateArray()
+                                    .Select(TextureBindingMetadata.From).Where(t => t.Slot >= 0 && t.Name.Length > 0).ToList();
+                            if (entry.Value.TryGetProperty("buffers", out var buffers) && buffers.ValueKind == JsonValueKind.Array)
+                                result.ProgramBufferBindings[(stage.Name, index)] = buffers.EnumerateArray()
+                                    .Select(TextureBindingMetadata.From).Where(t => t.Slot >= 0 && t.Name.Length > 0)
+                                    .GroupBy(t => t.Slot).Where(g => g.Select(t => t.Name).Distinct().Count() == 1)
+                                    .Select(g => g.First()).ToList();
+                        }
 
         if (el.TryGetProperty("constantBuffers", out var cbs) && cbs.ValueKind == JsonValueKind.Array)
             foreach (var cb in cbs.EnumerateArray())
@@ -307,6 +316,10 @@ public sealed class CbufferVariableMetadata
 {
     public string Name { get; init; } = "";
     public int Offset { get; init; }
+    // Unity 2021 parameter type: 0 float, 1 signed int. Other types
+    // retain the previous fallback until their layout is recovered.
+    public int? SerializedType { get; init; }
+    public string ScalarType => SerializedType == 1 && !IsMatrix && RowCount == 0 ? "int" : "float";
     public int Dim { get; init; }        // 1-4 for vectors (float/float2/float3/float4)
     public int RowCount { get; init; }   // 4 for float4x4 (matrices)
     public int ArraySize { get; init; }
@@ -325,10 +338,10 @@ public sealed class CbufferVariableMetadata
         ? (Rows == 4 ? "float4x4" : $"float{Rows}x4")
         : (Math.Max(1, Dim) switch
         {
-            1 => "float",
-            2 => "float2",
-            3 => "float3",
-            _ => "float4",
+            1 => ScalarType,
+            2 => ScalarType + "2",
+            3 => ScalarType + "3",
+            _ => ScalarType + "4",
         });
 
     public static CbufferVariableMetadata From(JsonElement el) => new()
@@ -337,6 +350,7 @@ public sealed class CbufferVariableMetadata
         Offset = el.TryGetProperty("offset", out var o) && o.ValueKind == JsonValueKind.Number
             ? o.GetInt32()
             : 0,
+        SerializedType = el.TryGetProperty("serializedType", out var ty) && ty.ValueKind == JsonValueKind.Number && ty.TryGetInt32(out int type) ? type : null,
         Dim = el.TryGetProperty("dim", out var d) && d.ValueKind == JsonValueKind.Number
             ? d.GetInt32()
             : 0,

@@ -132,6 +132,15 @@ def attach_parameter_metadata(raw, metadata, blob):
                     name, slot = names.get(t.get('m_NameIndex')), t.get('m_Index')
                     if valid_name(name) and type(slot) is int and slot >= 0:
                         common.append(dict(name=name, slot=slot, samplerSlot=t.get('m_SamplerIndex',-1)))
+                # Read-only buffer names occupy t-registers but are not textures.
+                # No sampler inference, no UAV inference, no array expansion.
+                buffer_candidates = {}
+                for b in (prog.get('m_CommonParameters') or {}).get('m_BufferParams', []) or []:
+                    name, slot = names.get(b.get('m_NameIndex')), b.get('m_Index')
+                    if valid_name(name) and type(slot) is int and slot >= 0 and b.get('m_ArraySize', 1) == 1:
+                        buffer_candidates.setdefault(slot, set()).add(name)
+                common_buffers = [dict(name=next(iter(values)), slot=slot)
+                                  for slot, values in sorted(buffer_candidates.items()) if len(values) == 1]
                 subgroups = prog.get('m_PlayerSubPrograms') or []
                 paramgroups = prog.get('m_ParameterBlobIndices') or []
                 if not any(subgroups):
@@ -167,7 +176,8 @@ def attach_parameter_metadata(raw, metadata, blob):
                         bindings = {t['slot']: t for t in common}
                         bindings.update({t['slot']: t for t in local.get('textures',[]) if valid_name(t['name'])})
                         entry = dict(parameterIndex=pid if type(pid) is int and pid in records else None,
-                                     textures=list(bindings.values()))
+                                     textures=list(bindings.values()),
+                                     buffers=[b for b in common_buffers if b['slot'] not in bindings])
                         key = str(i)
                         if key in stage_map and stage_map[key] != entry:
                             # Ambiguous program binding: omit rather than choose arbitrarily.

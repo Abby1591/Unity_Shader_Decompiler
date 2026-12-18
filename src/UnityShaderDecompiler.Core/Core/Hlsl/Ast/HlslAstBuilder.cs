@@ -118,6 +118,9 @@ public static class HlslAstBuilder
                 foreach (var (key, bindings) in pass.ProgramTextureBindings)
                     passNode.ProgramTextureBindings[key] = bindings;
 
+                foreach (var (key, bindings) in pass.ProgramBufferBindings)
+                    passNode.ProgramBufferBindings[key] = bindings;
+
                 foreach (var (key, buffers) in pass.ProgramConstantBuffers)
                     passNode.ProgramConstantBuffers[key] = buffers;
 
@@ -541,7 +544,8 @@ public static class HlslAstBuilder
         List<IRDeclaration> declarations, RdefChunk? rdef = null, List<IRBlock>? blocks = null,
         Dictionary<(int Slot, string Stage), CbufferMetadata>? cbuffers = null, string stage = "",
         Dictionary<uint, string>? textureNames = null,
-        Dictionary<uint, string>? samplerNames = null)
+        Dictionary<uint, string>? samplerNames = null,
+        Dictionary<uint, string>? bufferNames = null)
     {
         Dictionary<uint, uint> maxCbufferSlot = BuildMaxCbufferSlot(blocks, cbuffers, stage);
 
@@ -626,7 +630,7 @@ public static class HlslAstBuilder
                 case IRDeclaration.IRResourceRawDeclaration raw:
                     yield return new HlslResourceNode
                     {
-                        Name = raw.SymbolicName ?? $"t{raw.Slot}",
+                        Name = raw.SymbolicName ?? bufferNames?.GetValueOrDefault(raw.Slot) ?? $"t{raw.Slot}",
                         Kind = HlslResourceKind.Texture,
                         Slot = raw.Slot,
                         TypeHint = "ByteAddressBuffer",
@@ -636,7 +640,7 @@ public static class HlslAstBuilder
                 case IRDeclaration.IRResourceStructuredDeclaration structured:
                     yield return new HlslResourceNode
                     {
-                        Name = structured.SymbolicName ?? $"t{structured.Slot}",
+                        Name = structured.SymbolicName ?? bufferNames?.GetValueOrDefault(structured.Slot) ?? $"t{structured.Slot}",
                         Kind = HlslResourceKind.Texture,
                         Slot = structured.Slot,
                         // Provisional element types only for supported

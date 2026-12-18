@@ -879,6 +879,10 @@ public static class Decompiler
                         ? "sampler" + b.Name : "sampler_" + b.Name);
             }
         }
+        var localBuffers = new Dictionary<uint, string>();
+        if (pass.ProgramBufferBindings.TryGetValue((c.Stage.ToString(), c.Index), out var bufferBindings))
+            foreach (var b in bufferBindings)
+                if (!localTextures.ContainsKey((uint)b.Slot)) localBuffers[(uint)b.Slot] = b.Name;
         var cbufferLayout = pass.Cbuffers;
         if (pass.UsesRecoveredCbuffers)
         {
@@ -897,8 +901,10 @@ public static class Decompiler
             c.Pipeline.Blocks,
             cbufferLayout,
             c.Stage.ToString(),
-            localTextures, localSamplers).ToList();
+            localTextures, localSamplers, localBuffers).ToList();
         log.WriteLine($"  Resource metadata ({c.Stage} program {c.Index}): {localTextures.Count} textures, {localSamplers.Count} samplers");
+        foreach (var binding in localBuffers.OrderBy(p => p.Key))
+            log.WriteLine($"    buffer t{binding.Key} = {binding.Value}");
         foreach (var binding in localTextures.OrderBy(p => p.Key))
             log.WriteLine($"    t{binding.Key} = {binding.Value}");
         var localResources = new List<HlslResourceNode>();
