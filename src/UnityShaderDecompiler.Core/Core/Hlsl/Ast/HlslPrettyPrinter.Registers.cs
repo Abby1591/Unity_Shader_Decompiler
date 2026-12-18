@@ -191,6 +191,9 @@ public static partial class HlslPrettyPrinter
             return boundTexture;
         if (reg.RegisterType == RegisterType.Sampler && ctx.SamplerNameBySlot.TryGetValue((int)reg.Index, out string? boundSampler))
             return boundSampler;
+        if ((reg.RegisterType is RegisterType.Uav or RegisterType.UnorderedAccessView)
+            && ctx.UavNameBySlot.TryGetValue((int)reg.Index, out string? boundUav))
+            return boundUav;
         if (reg.SymbolicName is not null)
             return reg.SymbolicName;
 
@@ -207,6 +210,7 @@ public static partial class HlslPrettyPrinter
                 ? sName
                 : $"s{reg.Index}",
             RegisterType.ConstantBuffer => CbufferElementName(reg, ctx),
+            RegisterType.Uav or RegisterType.UnorderedAccessView => $"u{reg.Index}",
             _ => $"{reg.RegisterType.ToString().ToLowerInvariant()}{reg.Index}",
         };
     }
@@ -564,7 +568,7 @@ public static partial class HlslPrettyPrinter
             RegisterType.ConstantBuffer =>
                 RenderCbufferRead(reg, ctx),
 
-            RegisterType.Resource or RegisterType.Sampler or RegisterType.Uav =>
+            RegisterType.Resource or RegisterType.Sampler or RegisterType.Uav or RegisterType.UnorderedAccessView =>
                 // Texture/sampler/UAV objects are not vector values — the
                 // DXBC operand swizzle on a resource handle is meaningless
                 // (and t0.xyzw.Sample would never compile).

@@ -683,12 +683,49 @@ public static class HlslAstBuilder
                     break;
 
                 case IRDeclaration.IRUAVDeclaration uav:
+                    string? typedUav = TypedUavType(uav.Dimension, uav.ReturnTypeToken);
                     yield return new HlslResourceNode
                     {
                         Name = uav.SymbolicName ?? $"u{uav.Slot}",
                         Kind = HlslResourceKind.Uav,
                         Slot = uav.Slot,
-                        TypeHint = TextureTypeHint(uav.Dimension, uav: true),
+                        TypeHint = typedUav,
+                        UavGloballyCoherent = uav.GloballyCoherent,
+                        UavRecoveryDiagnostic = typedUav is null
+                            ? $"unsupported typed UAV: dimension={uav.Dimension}, return token=0x{uav.ReturnTypeToken:X}" : null,
+                    };
+                    break;
+
+                case IRDeclaration.IRUAVRawDeclaration rawUav:
+                    yield return new HlslResourceNode
+                    {
+                        Name = rawUav.SymbolicName ?? $"u{rawUav.Slot}",
+                        Kind = HlslResourceKind.Uav,
+                        Slot = rawUav.Slot,
+                        TypeHint = "RWByteAddressBuffer",
+                        UavGloballyCoherent = rawUav.GloballyCoherent,
+                    };
+                    break;
+
+                case IRDeclaration.IRUAVStructuredDeclaration structuredUav:
+                    // DXBC supplies the stride, not the original HLSL struct.
+                    // These provisional element types preserve the known layout;
+                    // 16-byte float4 matches the VoxelizeShader vector accesses.
+                    string? elementType = structuredUav.StructureStride switch
+                    {
+                        4 => "uint", 8 => "uint2", 12 => "uint3", 16 => "float4", _ => null
+                    };
+                    yield return new HlslResourceNode
+                    {
+                        Name = structuredUav.SymbolicName ?? $"u{structuredUav.Slot}",
+                        Kind = HlslResourceKind.Uav,
+                        Slot = structuredUav.Slot,
+                        TypeHint = elementType is null ? null : $"RWStructuredBuffer<{elementType}>",
+                        UavStructureStride = structuredUav.StructureStride,
+                        UavGloballyCoherent = structuredUav.GloballyCoherent,
+                        UavRecoveryDiagnostic = elementType is null
+                            ? $"unsupported structured UAV stride {structuredUav.StructureStride}"
+                            : $"provisional element type {elementType}, stride {structuredUav.StructureStride}; verify original layout",
                     };
                     break;
             }
@@ -1026,6 +1063,36 @@ public static class HlslAstBuilder
             return "sv_" + char.ToUpperInvariant(semantic[3]) + semantic[4..].ToLowerInvariant();
         }
         return semantic.ToLowerInvariant();
+    }
+
+    private static string? TypedUavType(ResourceDimension dimension, uint returnToken)
+    {
+        // SM5 typed UAV return components use a homogeneous numeric type.
+        // Zero/unused components do not establish an independent type.
+        // Double/continued/mixed return types are not supported here.
+        string? element = null;
+        int width = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            uint component = (returnToken >> (i * 4)) & 0xf;
+            if (component is 0 or 9) continue;
+            string? type = component switch { 1 or 2 or 5 => "float", 3 => "int", 4 => "uint", _ => null };
+            if (type is null || (element is not null && element != type)) return null;
+            element = type;
+            width = i + 1;
+        }
+        if (element is null || width == 0) return null;
+        string? resource = dimension switch
+        {
+            ResourceDimension.Buffer => "RWBuffer",
+            ResourceDimension.Texture1D => "RWTexture1D",
+            ResourceDimension.Texture2D => "RWTexture2D",
+            ResourceDimension.Texture3D => "RWTexture3D",
+            ResourceDimension.Texture1DArray => "RWTexture1DArray",
+            ResourceDimension.Texture2DArray => "RWTexture2DArray",
+            _ => null
+        };
+        return resource is null ? null : $"{resource}<{element}{(width == 1 ? "" : width.ToString())}>";
     }
 
     private static string? TextureTypeHint(ResourceDimension dimension, bool uav = false)

@@ -118,16 +118,17 @@ public partial class IRBuilder
             });
     }
 
-    // NOTE: dcl_uav has no opcode-table entry yet, so ShdrParser doesn't
-    // capture a resourceDim ExtraData DWORD for it the way it does for
-    // dcl_resource. Once the opcode number and its ExtraData capture are
-    // added to ShdrParser, populate Dimension here the same way BuildResource does.
+    // Typed UAV declaration: dimension from opcode controls and return-type DWORD.
     private void BuildUAV(IRProgram program, Instruction instruction)
     {
         program.Declarations.Add(
             new IRDeclaration.IRUAVDeclaration
             {
-                Slot = instruction.Operands[0].RegisterIndex
+                Slot = instruction.Operands[0].RegisterIndex,
+                Dimension = instruction.ExtraData.Count > 0
+                    ? instruction.ExtraData[0].ToResourceDimension() : ResourceDimension.Unknown,
+                ReturnTypeToken = instruction.ExtraData.Count > 1 ? instruction.ExtraData[1] : 0,
+                GloballyCoherent = (instruction.OpcodeToken & 0x10000u) != 0
             });
     }
 
@@ -315,7 +316,7 @@ public partial class IRBuilder
     private void BuildUAVRaw(IRProgram program, Instruction instruction)
     {
         program.Declarations.Add(
-            new IRDeclaration.IRUAVRawDeclaration { Slot = instruction.Operands[0].RegisterIndex });
+            new IRDeclaration.IRUAVRawDeclaration { Slot = instruction.Operands[0].RegisterIndex, GloballyCoherent = (instruction.OpcodeToken & 0x10000u) != 0 });
     }
 
     private void BuildUAVStructured(IRProgram program, Instruction instruction)
@@ -324,7 +325,8 @@ public partial class IRBuilder
             new IRDeclaration.IRUAVStructuredDeclaration
             {
                 Slot = instruction.Operands[0].RegisterIndex,
-                StructureStride = instruction.ExtraData.Count > 0 ? instruction.ExtraData[0] : 0
+                StructureStride = instruction.ExtraData.Count > 0 ? instruction.ExtraData[0] : 0,
+                GloballyCoherent = (instruction.OpcodeToken & 0x10000u) != 0
             });
     }
 

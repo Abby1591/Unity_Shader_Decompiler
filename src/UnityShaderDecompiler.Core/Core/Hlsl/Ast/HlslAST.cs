@@ -408,6 +408,9 @@ public sealed class HlslResourceNode
     public uint Slot { get; init; }
     public bool RecoveryAutoBind { get; set; }
     public bool RecoveryFallback { get; set; }
+    public uint? UavStructureStride { get; init; }
+    public bool UavGloballyCoherent { get; init; }
+    public string? UavRecoveryDiagnostic { get; init; }
 
     // e.g. "Texture2D", "TextureCube", "SamplerState" — filled in where
     // IRDeclaration carries enough info (ResourceDimension); left null

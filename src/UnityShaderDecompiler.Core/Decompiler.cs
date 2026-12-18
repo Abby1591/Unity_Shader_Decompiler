@@ -942,6 +942,28 @@ public static class Decompiler
                 AttachRecoveredCbuffer(pass, localResources, res, c, log);
                 continue;
             }
+            if (res.Kind == HlslResourceKind.Uav)
+            {
+                // UAV binding is explicit. Do not emit two declarations with the same u#.
+                // Incompatible layouts across variants require variant-local declarations.
+                var shared = pass.Resources.FirstOrDefault(r => r.Kind == HlslResourceKind.Uav && r.Slot == res.Slot);
+                log.WriteLine($"  UAV metadata ({c.Stage} program {c.Index}): u{res.Slot} = {res.Name}, {res.TypeHint ?? "unresolved"}, stride {res.UavStructureStride?.ToString() ?? "n/a"}");
+                if (res.UavRecoveryDiagnostic is { } diagnostic)
+                    log.WriteLine($"  UAV recovery note: u{res.Slot}: {diagnostic}");
+                if (shared is null)
+                {
+                    pass.Resources.Add(res);
+                    localResources.Add(res);
+                }
+                else
+                {
+                    if (shared.TypeHint != res.TypeHint || shared.UavStructureStride != res.UavStructureStride
+                        || shared.UavGloballyCoherent != res.UavGloballyCoherent || shared.Name != res.Name)
+                        log.WriteLine($"WARNING: incompatible UAV declarations at u{res.Slot}; retaining first declaration; variant-local UAV layout required");
+                    localResources.Add(shared);
+                }
+                continue;
+            }
             // Cbuffers merge by slot: vert and frag subprograms of the same
             // pass touch the same constant-buffer slots, so union the
             // members (keeping the largest array size for any fallback).

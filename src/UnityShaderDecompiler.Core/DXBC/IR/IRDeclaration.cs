@@ -65,8 +65,10 @@ public abstract class IRDeclaration
     public sealed class IRUAVDeclaration : IRDeclaration
     {
         public uint Slot { get; init; }
-
         public ResourceDimension Dimension { get; init; } = ResourceDimension.Unknown;
+        // Four 4-bit D3D resource return types, in component order.
+        public uint ReturnTypeToken { get; init; }
+        public bool GloballyCoherent { get; init; }
     }
 
     public sealed class IRThreadGroupDeclaration : IRDeclaration
@@ -196,12 +198,14 @@ public abstract class IRDeclaration
     public sealed class IRUAVRawDeclaration : IRDeclaration
     {
         public uint Slot { get; init; }
+        public bool GloballyCoherent { get; init; }
     }
 
     public sealed class IRUAVStructuredDeclaration : IRDeclaration
     {
         public uint Slot { get; init; }
         public uint StructureStride { get; init; }
+        public bool GloballyCoherent { get; init; }
     }
 
     public sealed class IRTGSMRawDeclaration : IRDeclaration

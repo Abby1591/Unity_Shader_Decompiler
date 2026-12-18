@@ -624,9 +624,9 @@ private RegisterType DecodeRegisterType(uint type)
                 while ((ext & 0x80000000) != 0);
             }
 
-            if (opcodeValue == 88) // dcl_resource
+            if (opcodeValue is 88 or 156) // dcl_resource / dcl_uav_typed
             {
-                uint resourceDim = (token >> 11) & 0xF;
+                uint resourceDim = (token >> 11) & 0x1F;
                 instruction.ExtraData.Add(resourceDim);
                 instruction.DeclaredResourceDimension = resourceDim.ToResourceDimension();
             }
@@ -671,7 +671,7 @@ private RegisterType DecodeRegisterType(uint type)
                 }
             }
             
-            if (opcodeValue == 88)
+            if (opcodeValue is 88 or 156)
             {
                 uint returnType = reader.ReadUInt32();
                 instruction.ExtraData.Add(returnType);

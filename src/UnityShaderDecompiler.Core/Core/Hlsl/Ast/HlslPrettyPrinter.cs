@@ -723,7 +723,14 @@ public static partial class HlslPrettyPrinter
                 break;
 
             case HlslResourceKind.Uav:
-                sb.Append("            ").Append(res.TypeHint ?? "RWTexture2D").Append(' ').Append(res.Name).Append(" : ").Append(reg).Append(";\n");
+                if (res.UavRecoveryDiagnostic is { } diagnostic)
+                    sb.Append("            // UAV u").Append(res.Slot).Append(": ").Append(diagnostic).Append('\n');
+                if (res.TypeHint is null)
+                    break; // No guessed texture for an unknown layout.
+                sb.Append("            ");
+                if (res.UavGloballyCoherent) sb.Append("globallycoherent ");
+                sb.Append(res.TypeHint).Append(' ').Append(res.Name)
+                    .Append(" : register(u").Append(res.Slot).Append(");\n");
                 break;
         }
     }
@@ -826,6 +833,7 @@ public static partial class HlslPrettyPrinter
         // emits the same name the declaration used (Unity-recognised inline
         // names like "sampler_linear_clamp" instead of bare "s0").
         public Dictionary<int, string> SamplerNameBySlot { get; } = new();
+        public Dictionary<int, string> UavNameBySlot { get; } = new();
         public Dictionary<int, string> CbufferFallbackNames { get; } = new();
 
         // Texture variable name by register slot — used so RenderRegisterRead
@@ -958,6 +966,8 @@ public static partial class HlslPrettyPrinter
                 }
                 if (res.Kind == HlslResourceKind.Sampler)
                     ctx.SamplerNameBySlot[(int)res.Slot] = res.Name;
+                if (res.Kind == HlslResourceKind.Uav)
+                    ctx.UavNameBySlot[(int)res.Slot] = res.Name;
             }
 
         if (fn.OutputStruct is not null)
