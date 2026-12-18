@@ -216,6 +216,8 @@ public static partial class HlslPrettyPrinter
             sb.Append("            #pragma target ").Append(value / 10).Append('.').Append(value % 10).Append('\n');
         }
 
+        PrintRecoveredEntryPragmas(sb, pass);
+
         if (pass.Variants.Count > 0)
         {
             // One group per keyword: a single multi_compile line would make
@@ -252,22 +254,19 @@ public static partial class HlslPrettyPrinter
             .OrderByDescending(v => v.Keywords.Count)
             .ThenBy(v => string.Join(" ", v.Keywords), StringComparer.Ordinal)
             .ToList();
-        for (int i = 0; i < variants.Count; i++)
+        var renderedVariants = new List<(string Condition, string Body)>();
+        foreach (var variant in variants)
         {
-            sb.Append("            ").Append(i == 0 ? "#if " : "#elif ")
-              .Append(string.Join(" && ", variants[i].Keywords.Select(k => $"defined({k})")))
-              .Append('\n');
-            PrintVariantBody(sb, variants[i], pass, fuseTemps, cbufferRenames);
+            var body = new StringBuilder();
+            PrintVariantBody(body, variant, pass, fuseTemps, cbufferRenames);
+            renderedVariants.Add((string.Join(" && ", variant.Keywords.Select(k => $"defined({k})")), body.ToString()));
         }
-
-        if (variants.Count > 0)
-            sb.Append("            #else\n");
-        PrintStageFunctions(sb,
+        var baseBody = new StringBuilder();
+        PrintStageFunctions(baseBody,
             pass.VertexFunction, pass.FragmentFunction, pass.GeometryFunction,
             pass.HullFunction, pass.DomainFunction, pass.ComputeFunction,
             pass.Structs, pass, fuseTemps, cbufferRenames);
-        if (variants.Count > 0)
-            sb.Append("            #endif\n");
+        WriteRecoveredVariantBodies(sb, renderedVariants, baseBody.ToString());
 
         sb.Append("            ENDHLSL\n");
         sb.Append("        }\n");
@@ -308,17 +307,14 @@ public static partial class HlslPrettyPrinter
 
         if (vertex is not null)
         {
-            sb.Append("            #pragma vertex vert\n");
             PrintFunction(sb, vertex, pass.CbuffersFor(vertex), fuseTemps, stageOutputs: stageInterpolators, resources: pass.ResourcesFor(vertex), cbufferRenames: cbufferRenames);
         }
         if (fragment is not null)
         {
-            sb.Append("            #pragma fragment frag\n");
             PrintFunction(sb, fragment, pass.CbuffersFor(fragment), fuseTemps, stageInputs: stageInterpolators, resources: pass.ResourcesFor(fragment), cbufferRenames: cbufferRenames);
         }
         if (geometry is not null)
         {
-            sb.Append("            #pragma geometry geom\n");
             PrintFunction(sb, geometry, pass.CbuffersFor(geometry), fuseTemps, resources: pass.ResourcesFor(geometry), cbufferRenames: cbufferRenames);
         }
         if (hull is not null)
@@ -327,17 +323,14 @@ public static partial class HlslPrettyPrinter
             // entry point that names it in [patchconstantfunc].
             if (hull.PatchConstantFunction is { } patchConstant)
                 PrintFunction(sb, patchConstant, pass.CbuffersFor(patchConstant), fuseTemps, resources: pass.ResourcesFor(patchConstant), cbufferRenames: cbufferRenames);
-            sb.Append("            #pragma hull hull\n");
             PrintFunction(sb, hull, pass.CbuffersFor(hull), fuseTemps, resources: pass.ResourcesFor(hull), cbufferRenames: cbufferRenames);
         }
         if (domain is not null)
         {
-            sb.Append("            #pragma domain domain\n");
             PrintFunction(sb, domain, pass.CbuffersFor(domain), fuseTemps, resources: pass.ResourcesFor(domain), cbufferRenames: cbufferRenames);
         }
         if (compute is not null)
         {
-            sb.Append("            #pragma kernel comp\n");
             PrintFunction(sb, compute, pass.CbuffersFor(compute), fuseTemps, resources: pass.ResourcesFor(compute), cbufferRenames: cbufferRenames);
         }
     }
