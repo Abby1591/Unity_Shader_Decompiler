@@ -226,7 +226,8 @@ public static partial class HlslPrettyPrinter
             ? (reg.Indices[1] != 0 ? $"{RenderExpression(relative, ctx)} + {reg.Indices[1]}" : RenderExpression(relative, ctx))
             : reg.Indices[1].ToString();
 
-        return $"cb{reg.Indices[0]}_values[{elem}]";
+        string name = ctx.CbufferFallbackNames.GetValueOrDefault((int)reg.Indices[0], $"cb{reg.Indices[0]}_values");
+        return $"{name}[{elem}]";
     }
 
     // The full cbuffer read, in priority order:
@@ -275,57 +276,39 @@ public static partial class HlslPrettyPrinter
     // Returns null when no listed variable covers the read (partial layout).
     internal static string? ResolveCbufferRead(CbufferMetadata cb, IRRegister reg)
     {
+        if (reg.Indices.Count < 2 || reg.RelativeIndices.Any(r => r is not null)) return null;
         int[] comps = ReadComponentIndices(reg).ToArray();
-        if (comps.Length == 0)
-            return null;
-
-        var distinct = comps.Distinct().OrderBy(c => c).ToArray();
-        uint elem = reg.Indices[1];
-        uint byteStart = elem * 16 + (uint)distinct[0] * 4;
-        uint byteEnd = elem * 16 + (uint)distinct[^1] * 4 + 4;
-
-        CbufferVariableMetadata? best = null;
-        int bestSize = int.MaxValue;
-        foreach (CbufferVariableMetadata v in cb.Variables)
+        if (comps.Length == 0) return null;
+        long slotStart = (long)reg.Indices[1] * 16;
+        foreach (var v in cb.Variables.OrderBy(x => x.SizeBytes))
         {
-            if ((long)v.Offset <= byteStart && (long)v.Offset + v.SizeBytes >= byteEnd && v.SizeBytes < bestSize)
+            if (v.Offset < 0 || v.SizeBytes <= 0) continue;
+            bool matrix = v.IsMatrix || v.RowCount > 0;
+            int width = matrix ? 4 : Math.Clamp(v.Dim, 1, 4);
+            int stride = matrix ? v.Rows * 16 : 16;
+            var offsets = comps.Select(c => slotStart + c * 4 - v.Offset).ToArray();
+            if (offsets.Any(o => o < 0 || o >= v.SizeBytes)) continue;
+            int arrayIndex = 0;
+            if (v.ArraySize > 0)
             {
-                best = v;
-                bestSize = v.SizeBytes;
+                arrayIndex = (int)(offsets[0] / stride);
+                if (arrayIndex >= v.ArraySize || offsets.Any(o => o / stride != arrayIndex)) continue;
+                offsets = offsets.Select(o => o - arrayIndex * stride).ToArray();
             }
+            string name = v.Name + (v.ArraySize > 0 ? $"[{arrayIndex}]" : "");
+            if (matrix)
+            {
+                int row = (int)(offsets[0] / 16);
+                if (row >= v.Rows || offsets.Any(o => o / 16 != row)) continue;
+                name += $"[{row}]";
+                offsets = offsets.Select(o => o % 16).ToArray();
+            }
+            if (offsets.Any(o => o % 4 != 0 || o / 4 >= width)) continue;
+            var lanes = offsets.Select(o => (int)(o / 4)).ToArray();
+            if (lanes.SequenceEqual(Enumerable.Range(0, width))) return name;
+            return name + "." + string.Concat(lanes.Select(c => ComponentLetters[c]));
         }
-
-        if (best is null)
-            return null;
-
-        uint rel = byteStart - (uint)best.Offset;
-        string letters = string.Concat(comps.Select(c => ComponentLetters[c]));
-        string swizzle = distinct.Length == 4 && distinct[0] == 0 && distinct[^1] == 3
-            ? ""
-            : "." + letters;
-
-        if (best.IsMatrix || best.RowCount > 0)
-        {
-            if (best.ArraySize > 0)
-                return null; // array-of-matrices: defer to cbN_values fallback
-
-            uint row = rel / 16;
-            return $"{best.Name}[{row}]{swizzle}";
-        }
-
-        if (best.ArraySize > 0)
-            return null; // array reads: defer to cbN_values fallback
-
-        // Read covers the whole variable — but only when the read is NOT a
-        // broadcast (repeated components). A swizzle like .xxyz on a float3
-        // ADDS a component and must keep its suffix; dropping it narrows the
-        // expression (float3) so a later .w read on the result breaks.
-        if (comps.Length == distinct.Length && bestSize == distinct.Length * 4 && rel == 0)
-            return best.Name;
-
-        int vsc = (int)(rel / 4);
-        string letters2 = string.Concat(comps.Select(c => ComponentLetters[vsc + (c - distinct[0])]));
-        return best.Name + "." + letters2;
+        return null;
     }
 
     // Component indices the read touches, in order (with repeats for a

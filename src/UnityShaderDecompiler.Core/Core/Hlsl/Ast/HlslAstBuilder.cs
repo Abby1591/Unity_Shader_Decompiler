@@ -118,6 +118,9 @@ public static class HlslAstBuilder
                 foreach (var (key, bindings) in pass.ProgramTextureBindings)
                     passNode.ProgramTextureBindings[key] = bindings;
 
+                foreach (var (key, buffers) in pass.ProgramConstantBuffers)
+                    passNode.ProgramConstantBuffers[key] = buffers;
+
                 foreach (CbufferMetadata cb in pass.ConstantBuffers)
                     if (cb.Slot >= 0 && !passNode.Cbuffers.ContainsKey((cb.Slot, cb.Stage)))
                         passNode.Cbuffers[(cb.Slot, cb.Stage)] = cb;
@@ -730,7 +733,11 @@ public static class HlslAstBuilder
                     // doesn't tell us — reserve a generous range for them.
                     if (reg.RelativeIndices.Length > 1 && reg.RelativeIndices[1] is not null)
                     {
-                        elem = Math.Max(elem, 64);
+                        if (cbuffers is not null &&
+                            (cbuffers.TryGetValue(((int)slot, stage), out var layout) || cbuffers.TryGetValue(((int)slot, ""), out layout)) && layout.LayoutBytes > 0)
+                            elem = Math.Max(elem, (uint)((layout.LayoutBytes + 15) / 16 - 1));
+                        else
+                            elem = Math.Max(elem, 64);
                     }
                     // Reads the ShaderLab metadata resolves to a named member
                     // (variable name + optional row/component) render as that

@@ -1,0 +1,99 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace UnityShaderDecompiler.Core.DXBC.Metadata;
+
+// Recovery 02A.2: Unity 2021 parameter records are program-local. Do not
+// identify buffers from register numbers in a different stage or variant.
+public static class CbufferRecovery
+{
+    public static void Attach(PassMetadata pass, JsonElement passJson, JsonElement records)
+    {
+        if (records.ValueKind != JsonValueKind.Object ||
+            !passJson.TryGetProperty("programBindings", out var bindings) || bindings.ValueKind != JsonValueKind.Object)
+            return;
+
+        // The same record is shared by many programs; resolve once per stage.
+        var cache = new Dictionary<(string Stage, int Record), List<CbufferMetadata>>();
+        foreach (var stage in bindings.EnumerateObject())
+        {
+            if (stage.Value.ValueKind != JsonValueKind.Object) continue;
+            foreach (var entry in stage.Value.EnumerateObject())
+            {
+                if (!int.TryParse(entry.Name, NumberStyles.None, CultureInfo.InvariantCulture, out int index) ||
+                    entry.Value.ValueKind != JsonValueKind.Object ||
+                    !entry.Value.TryGetProperty("parameterIndex", out var id) || id.ValueKind != JsonValueKind.Number ||
+                    !id.TryGetInt32(out int recordIndex) || recordIndex < 0 ||
+                    !records.TryGetProperty(recordIndex.ToString(CultureInfo.InvariantCulture), out var record)) continue;
+                var key = (stage.Name, recordIndex);
+                if (!cache.TryGetValue(key, out var layout))
+                {
+                    layout = Resolve(record, pass.ConstantBuffers, stage.Name);
+                    cache[key] = layout;
+                }
+                pass.ProgramConstantBuffers[(stage.Name, index)] = layout;
+            }
+        }
+    }
+
+    private static string Name(JsonElement e) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() ?? "" : "";
+    private static int Int(JsonElement e, string key, int fallback = -1) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) ? n : fallback;
+    private static IEnumerable<JsonElement> Array(JsonElement e, string key) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().ToArray() : System.Array.Empty<JsonElement>();
+    private static bool Identifier(string s) => Regex.IsMatch(s, @"^[A-Za-z_][A-Za-z0-9_]*$");
+    private static bool BufferName(string s) => s == "$Globals" || Identifier(s);
+    private static bool Fits(CbufferVariableMetadata v, int bytes) => Identifier(v.Name) && v.Offset >= 0 && v.Offset % 4 == 0 && v.SizeBytes > 0 && (long)v.Offset + v.SizeBytes <= bytes &&
+        (v.IsMatrix || v.ArraySize > 0 ? v.Offset % 16 == 0 : v.Offset % 16 + v.SizeBytes <= 16);
+
+    // Common records contribute members only by matching buffer NAME, never
+    // by their (potentially different) slot. $Globals is implicit at b0 in
+    // these exports; require matching common b0 metadata before inferring it.
+    public static List<CbufferMetadata> Resolve(JsonElement record, IEnumerable<CbufferMetadata> common, string stage)
+    {
+        var result = new List<CbufferMetadata>();
+        var shared = common.Where(c => c.Stage == stage || c.Stage == "").ToList();
+        var definitions = Array(record, "constantBuffers").Where(b => BufferName(Name(b))).ToList();
+        var rawBindings = Array(record, "constantBufferBindings")
+            .Select(b => (Name: Name(b), Slot: Int(b, "slot"))).Where(b => b.Slot >= 0).Distinct().ToList();
+        var binds = rawBindings.Where(b => BufferName(b.Name)).ToList();
+        if (!rawBindings.Any(b => b.Slot == 0 || b.Name == "$Globals") &&
+            definitions.Any(b => Name(b) == "$Globals") && shared.Any(b => b.Name == "$Globals" && b.Slot == 0))
+            binds.Add(("$Globals", 0));
+        foreach (var bind in binds)
+        {
+            if (rawBindings.Count(b => b.Slot == bind.Slot) > 1 || binds.Count(b => b.Slot == bind.Slot) != 1 || binds.Count(b => b.Name == bind.Name) != 1) continue;
+            var matching = definitions.Where(b => Name(b) == bind.Name).ToList();
+            if (matching.Count != 1) continue;
+            var def = matching[0];
+            int bytes = Int(def, "size");
+            if (bytes <= 0 || bytes > 65536) continue;
+            var vars = new List<CbufferVariableMetadata>();
+            var rawVars = Array(def, "variables").ToList();
+            var localNames = rawVars.Select(Name).ToHashSet(StringComparer.Ordinal);
+            foreach (var v in rawVars)
+            {
+                // Only confirmed float layouts in this patch. Integers,
+                // booleans, structs, non-4x4 matrices remain unresolved.
+                if (Int(v, "serializedType") != 0) continue;
+                int rows = Int(v, "rows"), cols = Int(v, "columns"), count = Int(v, "arraySize", 0);
+                bool matrix = v.TryGetProperty("isMatrix", out var m) && m.ValueKind == JsonValueKind.True;
+                if (cols < 1 || cols > 4 || count < 0 || count > 4096 || (matrix ? rows != 4 || cols != 4 : rows != 1)) continue;
+                var member = new CbufferVariableMetadata { Name = Name(v), Offset = Int(v, "offset"), Dim = cols, RowCount = matrix ? rows : 0, IsMatrix = matrix, ArraySize = count };
+                if (Fits(member, bytes)) vars.Add(member);
+            }
+            // Common variables may be serialized separately from each record.
+            // Skip a common member if a local record knows it (even if its
+            // shape/type is not supported), or if it overlaps a local member.
+            foreach (var cb in shared.Where(c => c.Name == bind.Name))
+                foreach (var v in cb.Variables)
+                    if (!localNames.Contains(v.Name) && Fits(v, bytes) && !vars.Any(w => w.Name == v.Name || Overlap(w, v)))
+                        vars.Add(v);
+            // Ambiguous local names/ranges are not interpreted as valid data.
+            var unique = vars.Where(v => vars.Count(w => w.Name == v.Name) == 1 && !vars.Any(w => !ReferenceEquals(w,v) && Overlap(w,v))).OrderBy(v => v.Offset).ToList();
+            result.Add(new CbufferMetadata { Name = bind.Name, Slot = bind.Slot, Stage = stage, LayoutBytes = bytes, Variables = unique });
+        }
+        return result;
+    }
+
+    private static bool Overlap(CbufferVariableMetadata a, CbufferVariableMetadata b) => (long)a.Offset < (long)b.Offset + b.SizeBytes && (long)b.Offset < (long)a.Offset + a.SizeBytes;
+}

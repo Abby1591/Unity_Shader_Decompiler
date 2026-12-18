@@ -240,6 +240,11 @@ public sealed class HlslPassNode
     // UsePass reference, or a GrabPass shell).
     public Dictionary<string, List<int>> ProgramIndices { get; } = new();
     public Dictionary<(string Stage, int Index), List<TextureBindingMetadata>> ProgramTextureBindings { get; } = new();
+    public Dictionary<(string Stage, int Index), List<CbufferMetadata>> ProgramConstantBuffers { get; } = new();
+    public bool UsesRecoveredCbuffers => ProgramConstantBuffers.Count > 0;
+    public Dictionary<HlslFunctionNode, Dictionary<(int Slot, string Stage), CbufferMetadata>> FunctionCbuffers { get; } = new();
+    public Dictionary<(int Slot, string Stage), CbufferMetadata> CbuffersFor(HlslFunctionNode function) =>
+        FunctionCbuffers.TryGetValue(function, out var local) ? local : Cbuffers;
 
     // Register slots are local to a program. Keep stage/variant lookups apart
     // from the pass-wide union of resource declarations.
@@ -401,6 +406,8 @@ public sealed class HlslResourceNode
     public string Name { get; set; } = "";
     public HlslResourceKind Kind { get; init; }
     public uint Slot { get; init; }
+    public bool RecoveryAutoBind { get; set; }
+    public bool RecoveryFallback { get; set; }
 
     // e.g. "Texture2D", "TextureCube", "SamplerState" — filled in where
     // IRDeclaration carries enough info (ResourceDimension); left null

@@ -802,6 +802,59 @@ public static class Decompiler
     // unioning cbuffer members the way the previous streaming loop did. When
     // variant is non-null the function and structs become that variant's body
     // instead (resources stay pass-wide).
+    private static void AttachRecoveredCbuffer(HlslPassNode pass, List<HlslResourceNode> local,
+        HlslResourceNode res, DecompiledSubprogram c, TextWriter log)
+    {
+        // Missing reads cannot be backed by the named original buffer. Keep
+        // their placeholder arrays separate so packoffsets remain meaningful.
+        var fallback = res.Variables.FirstOrDefault(v => v.Name == $"cb{res.Slot}_values");
+        if (fallback is not null)
+        {
+            res.Variables.Remove(fallback);
+            string suffix = $"_{c.Stage}_{c.Index}_b{res.Slot}";
+            string name = "_RecoveryMissing" + suffix;
+            var missing = pass.Resources.FirstOrDefault(r => r.RecoveryFallback && r.Name == name);
+            if (missing is null)
+            {
+                missing = new HlslResourceNode { Name = name, Kind = HlslResourceKind.ConstantBuffer, Slot = res.Slot, RecoveryAutoBind = true, RecoveryFallback = true };
+                missing.Variables.Add(new HlslCBufferVariable { Name = fallback.Name + suffix, TypeName = fallback.TypeName,
+                    Offset = 0, Size = fallback.Size, ArraySize = fallback.ArraySize });
+                pass.Resources.Add(missing);
+                log.WriteLine($"WARNING: unresolved constant buffer reads ({c.Stage} program {c.Index}, b{res.Slot}); placeholder is not original runtime data.");
+            }
+            local.Add(missing);
+        }
+        if (res.Variables.Count == 0) return;
+        res.RecoveryAutoBind = true;
+        // Same named buffer can occupy different registers per stage. Union
+        // matching declarations by name, never by the hardware slot.
+        var existing = pass.Resources.FirstOrDefault(r => r.Kind == HlslResourceKind.ConstantBuffer && !r.RecoveryFallback && r.Name == res.Name);
+        if (existing is null)
+        {
+            existing = new HlslResourceNode { Name = res.Name, Slot = res.Slot, Kind = HlslResourceKind.ConstantBuffer, RecoveryAutoBind = true };
+            pass.Resources.Add(existing);
+        }
+        foreach (var v in res.Variables)
+        {
+            var same = existing.Variables.FirstOrDefault(w => w.Name == v.Name);
+            if (same is not null)
+            {
+                if (same.Offset != v.Offset || same.TypeName != v.TypeName || same.ArraySize != v.ArraySize)
+                    log.WriteLine($"WARNING: incompatible recovered member {res.Name}.{v.Name}; first declaration retained, layout is not faithful.");
+                continue;
+            }
+            if (pass.Resources.Any(r => r.Kind == HlslResourceKind.ConstantBuffer && r != existing && r.Variables.Any(w => w.Name == v.Name)))
+            {
+                log.WriteLine($"WARNING: duplicate recovered member {v.Name} across named buffers; first declaration retained, runtime binding needs review.");
+                continue;
+            }
+            if (existing.Variables.Any(w => (ulong)v.Offset < (ulong)w.Offset + w.Size && (ulong)w.Offset < (ulong)v.Offset + v.Size))
+                log.WriteLine($"WARNING: overlapping recovered layout in {res.Name}: {v.Name}; packoffset may not be retained.");
+            existing.Variables.Add(v);
+        }
+        local.Add(res);
+    }
+
     private static void AttachPassProgram(
         HlslPassNode pass,
         DecompiledSubprogram c,
@@ -826,11 +879,23 @@ public static class Decompiler
                         ? "sampler" + b.Name : "sampler_" + b.Name);
             }
         }
+        var cbufferLayout = pass.Cbuffers;
+        if (pass.UsesRecoveredCbuffers)
+        {
+            cbufferLayout = new();
+            if (pass.ProgramConstantBuffers.TryGetValue((c.Stage.ToString(), c.Index), out var programBuffers))
+                foreach (var cb in programBuffers) cbufferLayout[(cb.Slot, cb.Stage)] = cb;
+            pass.FunctionCbuffers[c.Function] = cbufferLayout;
+            if (c.Function.PatchConstantFunction is { } pc) pass.FunctionCbuffers[pc] = cbufferLayout;
+            log.WriteLine($"  Constant buffer metadata ({c.Stage} program {c.Index}): {cbufferLayout.Count} buffers, {cbufferLayout.Values.Sum(b => b.Variables.Count)} members");
+            foreach (var cb in cbufferLayout.Values.OrderBy(b => b.Slot))
+                log.WriteLine($"    b{cb.Slot} = {cb.Name} ({cb.Variables.Count} members)");
+        }
         var resources = HlslAstBuilder.BuildResources(
             c.Pipeline.Program.Declarations,
             c.Dxbc.ResourceDefinition,
             c.Pipeline.Blocks,
-            pass.Cbuffers,
+            cbufferLayout,
             c.Stage.ToString(),
             localTextures, localSamplers).ToList();
         log.WriteLine($"  Resource metadata ({c.Stage} program {c.Index}): {localTextures.Count} textures, {localSamplers.Count} samplers");
@@ -870,6 +935,11 @@ public static class Decompiler
                     // The local declaration retains its own slot for codegen.
                     localResources.Add(same.Slot == res.Slot ? same : res);
                 }
+                continue;
+            }
+            if (pass.UsesRecoveredCbuffers && res.Kind == HlslResourceKind.ConstantBuffer)
+            {
+                AttachRecoveredCbuffer(pass, localResources, res, c, log);
                 continue;
             }
             // Cbuffers merge by slot: vert and frag subprograms of the same
@@ -914,7 +984,7 @@ public static class Decompiler
         // declaration; member lookup is by name, so reads still resolve.
         var cbVars = new HashSet<string>(StringComparer.Ordinal);
         foreach (HlslResourceNode cb in pass.Resources
-            .Where(r => r.Kind == HlslResourceKind.ConstantBuffer)
+            .Where(r => !pass.UsesRecoveredCbuffers && r.Kind == HlslResourceKind.ConstantBuffer)
             .OrderBy(r => r.Slot))
         {
             // A variable listed in two cbuffers is an HLSL redefinition.

@@ -302,36 +302,36 @@ public static partial class HlslPrettyPrinter
         if (vertex is not null)
         {
             sb.Append("            #pragma vertex vert\n");
-            PrintFunction(sb, vertex, pass.Cbuffers, fuseTemps, stageOutputs: stageInterpolators, resources: pass.ResourcesFor(vertex), cbufferRenames: cbufferRenames);
+            PrintFunction(sb, vertex, pass.CbuffersFor(vertex), fuseTemps, stageOutputs: stageInterpolators, resources: pass.ResourcesFor(vertex), cbufferRenames: cbufferRenames);
         }
         if (fragment is not null)
         {
             sb.Append("            #pragma fragment frag\n");
-            PrintFunction(sb, fragment, pass.Cbuffers, fuseTemps, stageInputs: stageInterpolators, resources: pass.ResourcesFor(fragment), cbufferRenames: cbufferRenames);
+            PrintFunction(sb, fragment, pass.CbuffersFor(fragment), fuseTemps, stageInputs: stageInterpolators, resources: pass.ResourcesFor(fragment), cbufferRenames: cbufferRenames);
         }
         if (geometry is not null)
         {
             sb.Append("            #pragma geometry geom\n");
-            PrintFunction(sb, geometry, pass.Cbuffers, fuseTemps, resources: pass.ResourcesFor(geometry), cbufferRenames: cbufferRenames);
+            PrintFunction(sb, geometry, pass.CbuffersFor(geometry), fuseTemps, resources: pass.ResourcesFor(geometry), cbufferRenames: cbufferRenames);
         }
         if (hull is not null)
         {
             // The patch-constant program must be defined before the hull
             // entry point that names it in [patchconstantfunc].
             if (hull.PatchConstantFunction is { } patchConstant)
-                PrintFunction(sb, patchConstant, pass.Cbuffers, fuseTemps, resources: pass.ResourcesFor(patchConstant), cbufferRenames: cbufferRenames);
+                PrintFunction(sb, patchConstant, pass.CbuffersFor(patchConstant), fuseTemps, resources: pass.ResourcesFor(patchConstant), cbufferRenames: cbufferRenames);
             sb.Append("            #pragma hull hull\n");
-            PrintFunction(sb, hull, pass.Cbuffers, fuseTemps, resources: pass.ResourcesFor(hull), cbufferRenames: cbufferRenames);
+            PrintFunction(sb, hull, pass.CbuffersFor(hull), fuseTemps, resources: pass.ResourcesFor(hull), cbufferRenames: cbufferRenames);
         }
         if (domain is not null)
         {
             sb.Append("            #pragma domain domain\n");
-            PrintFunction(sb, domain, pass.Cbuffers, fuseTemps, resources: pass.ResourcesFor(domain), cbufferRenames: cbufferRenames);
+            PrintFunction(sb, domain, pass.CbuffersFor(domain), fuseTemps, resources: pass.ResourcesFor(domain), cbufferRenames: cbufferRenames);
         }
         if (compute is not null)
         {
             sb.Append("            #pragma kernel comp\n");
-            PrintFunction(sb, compute, pass.Cbuffers, fuseTemps, resources: pass.ResourcesFor(compute), cbufferRenames: cbufferRenames);
+            PrintFunction(sb, compute, pass.CbuffersFor(compute), fuseTemps, resources: pass.ResourcesFor(compute), cbufferRenames: cbufferRenames);
         }
     }
 
@@ -485,6 +485,7 @@ public static partial class HlslPrettyPrinter
     private static Dictionary<string, string> BuildCbufferRenameMap(HlslPassNode pass)
     {
         var renames = new Dictionary<string, string>();
+        if (pass.UsesRecoveredCbuffers) return renames;
 
         // Collect all variables per slot with their full metadata.
         // key = slot, value = list of (name, offset, sizeBytes, stage, isMatrix)
@@ -563,7 +564,7 @@ public static partial class HlslPrettyPrinter
         // would conflict when vertex and fragment map the same name to
         // different slots (e.g. UnityPerCamera at b0 in vertex, b1 in
         // fragment).  Only emit register(bN) for non-Unity cbuffers.
-        string reg = stripRegisterBindings && res.Kind is HlslResourceKind.Texture or HlslResourceKind.Sampler
+        string reg = res.RecoveryAutoBind ? "" : stripRegisterBindings && res.Kind is HlslResourceKind.Texture or HlslResourceKind.Sampler
             ? ""
             : (res.Kind == HlslResourceKind.ConstantBuffer && IsUnityCbuffer(res.Name))
                 ? ""
@@ -579,10 +580,12 @@ public static partial class HlslPrettyPrinter
                 // same name causes "Duplicate constant buffer declaration".
                 // Rename them while keeping ALL variables and the register
                 // binding so the bytecode still reads from the correct slot.
-                string cbufferName = IsUnityCbuffer(res.Name)
+                string cbufferName = !res.RecoveryAutoBind && IsUnityCbuffer(res.Name)
                     ? $"_{res.Name.TrimStart('_')}CB_b{res.Slot}"
                     : res.Name;
 
+                if (res.RecoveryFallback)
+                    sb.Append("            // WARNING: unresolved cbuffer reads; placeholder, not original runtime data.\n");
                 sb.Append("            cbuffer ").Append(cbufferName);
                 if (!string.IsNullOrEmpty(reg))
                     sb.Append(" : ").Append(reg);
@@ -821,6 +824,7 @@ public static partial class HlslPrettyPrinter
         // emits the same name the declaration used (Unity-recognised inline
         // names like "sampler_linear_clamp" instead of bare "s0").
         public Dictionary<int, string> SamplerNameBySlot { get; } = new();
+        public Dictionary<int, string> CbufferFallbackNames { get; } = new();
 
         // Texture variable name by register slot — used so RenderRegisterRead
         // emits the Property-matched name (e.g. "_MainTex") instead of "t0".
@@ -943,6 +947,8 @@ public static partial class HlslPrettyPrinter
         if (resources is not null)
             foreach (HlslResourceNode res in resources)
             {
+                if (res.RecoveryFallback && res.Variables.Count == 1)
+                    ctx.CbufferFallbackNames[(int)res.Slot] = res.Variables[0].Name;
                 if (res.Kind == HlslResourceKind.Texture)
                 {
                     ctx.TextureTypeBySlot[(int)res.Slot] = res.TypeHint ?? "Texture2D";

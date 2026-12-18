@@ -53,7 +53,7 @@ public sealed class ShaderMetadata
         if (root.TryGetProperty("subShaders", out var subs) && subs.ValueKind == JsonValueKind.Array)
         {
             foreach (var s in subs.EnumerateArray())
-                meta.SubShaders.Add(SubShaderMetadata.From(s));
+                meta.SubShaders.Add(SubShaderMetadata.From(s, root.TryGetProperty("parameterRecords", out var records) ? records : default));
         }
 
         return meta;
@@ -156,7 +156,7 @@ public sealed class SubShaderMetadata
     public int? Lod { get; init; }
     public List<PassMetadata> Passes { get; init; } = new();
 
-    public static SubShaderMetadata From(JsonElement el)
+    public static SubShaderMetadata From(JsonElement el, JsonElement parameterRecords = default)
     {
         var result = new SubShaderMetadata
         {
@@ -171,7 +171,7 @@ public sealed class SubShaderMetadata
 
         if (el.TryGetProperty("passes", out var passes) && passes.ValueKind == JsonValueKind.Array)
             foreach (var p in passes.EnumerateArray())
-                result.Passes.Add(PassMetadata.From(p));
+                result.Passes.Add(PassMetadata.From(p, parameterRecords));
 
         return result;
     }
@@ -208,7 +208,9 @@ public sealed class PassMetadata
     // Explicit pass/stage/program mappings exported from Unity parameter records.
     public Dictionary<(string Stage, int Index), List<TextureBindingMetadata>> ProgramTextureBindings { get; } = new();
 
-    public static PassMetadata From(JsonElement el)
+    public Dictionary<(string Stage, int Index), List<CbufferMetadata>> ProgramConstantBuffers { get; } = new();
+
+    public static PassMetadata From(JsonElement el, JsonElement parameterRecords = default)
     {
         var result = new PassMetadata
         {
@@ -246,6 +248,7 @@ public sealed class PassMetadata
             foreach (var cb in cbs.EnumerateArray())
                 result.ConstantBuffers.Add(CbufferMetadata.From(cb));
 
+        CbufferRecovery.Attach(result, el, parameterRecords);
         return result;
     }
 }
@@ -274,6 +277,7 @@ public sealed class CbufferMetadata
     // both at b0); "" means the buffer is shared across all stages.
     public string Stage { get; init; } = "";
     public string Name { get; init; } = "";
+    public int LayoutBytes { get; init; }
     public List<CbufferVariableMetadata> Variables { get; init; } = new();
 
     public static CbufferMetadata From(JsonElement el)
@@ -287,6 +291,7 @@ public sealed class CbufferMetadata
                 ? st.GetString() ?? ""
                 : "",
             Name = el.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "",
+            LayoutBytes = el.TryGetProperty("size", out var sz) && sz.ValueKind == JsonValueKind.Number ? sz.GetInt32() : 0,
         };
 
         if (el.TryGetProperty("variables", out var vars) && vars.ValueKind == JsonValueKind.Array)
@@ -313,7 +318,8 @@ public sealed class CbufferVariableMetadata
     // component, times the array length).
     public int SizeBytes => (IsMatrix || RowCount > 0)
         ? Rows * 16 * Math.Max(1, ArraySize)
-        : Math.Max(1, Dim) * 4 * Math.Max(1, ArraySize);
+        : ArraySize > 0 ? (ArraySize - 1) * 16 + Math.Max(1, Dim) * 4
+        : Math.Max(1, Dim) * 4;
 
     public string TypeName => (IsMatrix || RowCount > 0)
         ? (Rows == 4 ? "float4x4" : $"float{Rows}x4")
