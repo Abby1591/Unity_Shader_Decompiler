@@ -25,6 +25,13 @@ public static class IRPipeline
     }
 
     public static Result Run(DxbcFile file, bool dumpStages = false, bool failOnError = false)
+        => RunCore(file, dumpStages, failOnError, null);
+
+    internal static Result RunWithLinkedInputs(DxbcFile file, IReadOnlyDictionary<IRStorageLocation,uint[]> linkedInputs)
+        => RunCore(file, false, true, linkedInputs);
+
+    private static Result RunCore(DxbcFile file, bool dumpStages, bool failOnError,
+        IReadOnlyDictionary<IRStorageLocation,uint[]>? linkedInputs)
     {
         var stageDumps = new List<(string Phase, string Text)>();
 
@@ -93,6 +100,9 @@ public static class IRPipeline
         // 6. Leave SSA (phi elimination) — after this point register
         //    versions are gone, so nothing past here should need dom/SSA
         //    info again.
+        // Preserve only proven finite index domains before SSA destruction.
+        if (ssaResult.IsValid)
+            CbufferIndexProof.Annotate(blocks, linkedInputs);
         IRLeaveSsa.Run(blocks);
         Snapshot("06-left-ssa", blocks);
 

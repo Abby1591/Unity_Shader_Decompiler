@@ -19,6 +19,14 @@ public sealed class IRRegister
     // Operand — null when that index slot is a plain immediate.
     public IRExpression?[] RelativeIndices { get; } = new IRExpression?[3];
 
+    // 03C.2: a conservative, finite set of possible values of relative
+    // element index 1, established while the original SSA graph is valid.
+    // Null means unknown; never infer a member just from the immediate base.
+    internal uint[]? ProvenRelativeCbufferIndices { get; set; }
+    // 03C.5: power-of-two alignment (in 16-byte slots), not a bound.
+    // Zero = unknown. Attached only while unique scalar SSA defs are valid.
+    internal uint ProvenRelativeCbufferAlignment { get; set; }
+
     public byte Mask;
 
     public Operand.OperandComponentMode ComponentMode;
@@ -89,6 +97,7 @@ public sealed class IRRegister
                 Indices.Count >= 2
                     ? $"cb{IndexToString(0)}[{IndexToString(1)}]"
                     : $"cb{Index}",
+            RegisterType.ImmediateConstantBuffer => $"icb[{IndexToString(0)}]",
             RegisterType.Resource => $"t{Index}",
             RegisterType.Sampler => $"s{Index}",
             RegisterType.IndexableTemp =>
@@ -104,6 +113,9 @@ public sealed class IRRegister
         // same field on different vertices as one value and fold them.
         if (RegisterType == RegisterType.Input && Indices.Count > 1)
             name = $"{name}[{IndexToString(0)}]";
+
+        if (RegisterType == RegisterType.ImmediateConstantBuffer)
+            name = $"icb[{IndexToString(0)}]";
 
         string suffix = ComponentMode switch
         {

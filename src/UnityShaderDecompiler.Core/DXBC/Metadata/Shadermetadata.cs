@@ -288,6 +288,15 @@ public sealed class CbufferMetadata
     public string Name { get; init; } = "";
     public int LayoutBytes { get; init; }
     public List<CbufferVariableMetadata> Variables { get; init; } = new();
+    // Parsed separately: only validated exact-pair emission enables this layout.
+    internal CbufferVariableMetadata? StaticStructureArray { get; init; }
+    // Per-stage declaration evidence, not the serialized array capacity.
+    // Zero means no verified dynamic declaration. Never borrow another stage's extent.
+    internal int VerifiedDynamicStructureSlots { get; init; }
+    // 03H.14: a stage-local INSTANCING_ON program, verified dynamic DXBC
+    // declaration and known Unity flexible built-in structure ABI. The
+    // serialized two-element layout is NOT a runtime capacity in this mode.
+    internal bool FlexibleInstanceStructure { get; init; }
 
     public static CbufferMetadata From(JsonElement el)
     {
@@ -319,22 +328,33 @@ public sealed class CbufferVariableMetadata
     // Unity 2021 parameter type: 0 float, 1 signed int. Other types
     // retain the previous fallback until their layout is recovered.
     public int? SerializedType { get; init; }
+    // Dynamic recovery needs actual local layout evidence, not a member
+    // borrowed from another pass's common metadata.
+    internal bool FromBinaryRecord { get; init; }
+    // A real common layout admitted into a binary-backed program has the
+    // same physical register convention. Do not label it as a binary record:
+    // dynamic-array proof and extent recovery still require local provenance.
+    internal bool FromRecoveredCommonLayout { get; init; }
+    internal bool PhysicalMatrixColumns => (FromBinaryRecord || FromRecoveredCommonLayout) &&
+        StructureArray is null && (IsMatrix || RowCount > 0) && RowCount == 4 &&
+        (Dim == 4 || (FromRecoveredCommonLayout && Dim == 0));
     public string ScalarType => SerializedType == 1 && !IsMatrix && RowCount == 0 ? "int" : "float";
     public int Dim { get; init; }        // 1-4 for vectors (float/float2/float3/float4)
     public int RowCount { get; init; }   // 4 for float4x4 (matrices)
     public int ArraySize { get; init; }
     public bool IsMatrix { get; init; }
 
+    internal CbufferStructureArray? StructureArray { get; init; }
     public int Rows => Math.Max(RowCount, 4);
 
     // Byte size of the variable (16 bytes per matrix row / 4 per vector
     // component, times the array length).
-    public int SizeBytes => (IsMatrix || RowCount > 0)
+    public int SizeBytes => StructureArray is { } structure ? structure.Stride * ArraySize : (IsMatrix || RowCount > 0)
         ? Rows * 16 * Math.Max(1, ArraySize)
         : ArraySize > 0 ? (ArraySize - 1) * 16 + Math.Max(1, Dim) * 4
         : Math.Max(1, Dim) * 4;
 
-    public string TypeName => (IsMatrix || RowCount > 0)
+    public string TypeName => StructureArray is { } structure ? structure.TypeName : (IsMatrix || RowCount > 0)
         ? (Rows == 4 ? "float4x4" : $"float{Rows}x4")
         : (Math.Max(1, Dim) switch
         {

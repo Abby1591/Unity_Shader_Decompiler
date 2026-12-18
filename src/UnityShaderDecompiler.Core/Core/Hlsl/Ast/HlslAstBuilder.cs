@@ -155,6 +155,7 @@ public static class HlslAstBuilder
             Name = CanonicalFunctionName(stage.Value),
             SourceName = sourceName,
             Stage = stage.Value,
+            ImmediateConstantWords = declarations.OfType<IRDeclaration.IRImmediateConstantBufferDeclaration>().SingleOrDefault()?.Words,
         };
 
         // Stage 8: prefer ISGN/OSGN — they carry the actual component
@@ -331,6 +332,7 @@ public static class HlslAstBuilder
             SourceName = hull.SourceName,
             Stage = HlslShaderStage.Hull,
             IsPatchConstantFunction = true,
+            ImmediateConstantWords = hull.ImmediateConstantWords,
             InputStruct = hull.InputStruct,
             OutputStruct = patchStruct,
             ForkInstanceCount = hull.ForkInstanceCount,
@@ -774,6 +776,8 @@ public static class HlslAstBuilder
                     // Dynamic reads (cb0[r2.x + 4]) can touch any element up
                     // to the real cbuffer size, which RDEF-less bytecode
                     // doesn't tell us — reserve a generous range for them.
+                    if (ResolvesToNamedMember(reg, cbuffers, stage))
+                        continue;
                     if (reg.RelativeIndices.Length > 1 && reg.RelativeIndices[1] is not null)
                     {
                         if (cbuffers is not null &&
@@ -781,14 +785,6 @@ public static class HlslAstBuilder
                             elem = Math.Max(elem, (uint)((layout.LayoutBytes + 15) / 16 - 1));
                         else
                             elem = Math.Max(elem, 64);
-                    }
-                    // Reads the ShaderLab metadata resolves to a named member
-                    // (variable name + optional row/component) render as that
-                    // identifier, never as cbN_values[slot], so they impose no
-                    // requirement on the synthesized fallback array.
-                    else if (ResolvesToNamedMember(reg, cbuffers, stage))
-                    {
-                        continue;
                     }
 
                     if (!result.TryGetValue(slot, out uint max) || elem > max)
@@ -998,6 +994,8 @@ public static class HlslAstBuilder
     {
         Name = v.Name,
         TypeName = v.TypeName,
+        StructureArray = v.StructureArray,
+        PhysicalMatrixColumns = v.PhysicalMatrixColumns,
         Offset = (uint)v.Offset,
         Size = (uint)v.SizeBytes,
         ArraySize = v.ArraySize > 0 ? v.ArraySize : null,
@@ -1132,7 +1130,7 @@ public static class HlslAstBuilder
         return HlslPropertyKind.Unknown;
     }
 
-    private static HlslShaderStage? StageFromProgramType(ShaderGpuProgramType type) => type switch
+    internal static HlslShaderStage? StageFromProgramType(ShaderGpuProgramType type) => type switch
     {
         ShaderGpuProgramType.DX11VertexSM40 or ShaderGpuProgramType.DX11VertexSM50
             => HlslShaderStage.Vertex,

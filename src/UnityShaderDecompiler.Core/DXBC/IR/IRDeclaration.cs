@@ -10,6 +10,11 @@ public abstract class IRDeclaration
     // declarations reflection doesn't cover (dcl_temps, dcl_indexRange, ...).
     public string? SymbolicName;
 
+    public sealed class IRImmediateConstantBufferDeclaration : IRDeclaration
+    {
+        public required uint[] Words { get; init; }
+    }
+
     public sealed class IRConstantBufferDeclaration : IRDeclaration
     {
         public uint Slot { get; init; }

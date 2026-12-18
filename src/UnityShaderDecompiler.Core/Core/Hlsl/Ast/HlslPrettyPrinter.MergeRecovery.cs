@@ -25,6 +25,7 @@ public static partial class HlslPrettyPrinter
     private static bool HasRawWordSyntax(E e) => e switch
     {
         E.ConstantExpression c => c.Kind != E.ConstantExpression.ConstantKind.Double && c.RawValues.Length != 0,
+        E.RegisterExpression { Register.RegisterType: RegisterType.ImmediateConstantBuffer } => true,
         E.SwizzleExpression s => HasRawWordSyntax(s.Value),
         E.IntrinsicExpression { Intrinsic: Op.SelectWord } => true,
         _ => false,

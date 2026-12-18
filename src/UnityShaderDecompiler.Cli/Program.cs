@@ -151,6 +151,9 @@ internal class Program
             KeepRegisterBindings = args.GetValue(CliOptions.KeepRegisterBindings),
             Verbose = true,
             CompactLog = args.GetValue(CliOptions.CompactLog),
+            ExactVariantPlanPath = args.GetValue(CliOptions.ExactVariantPlan),
+            ExactVariantProbe = args.GetValue(CliOptions.ExactVariantProbe),
+            ExactVariantFullScan = args.GetValue(CliOptions.ExactVariantFullScan),
         };
 
         Decompiler.Decompile(project, decompileOptions);

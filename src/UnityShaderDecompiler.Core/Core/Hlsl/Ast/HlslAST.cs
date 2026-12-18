@@ -221,6 +221,10 @@ public sealed class HlslPassNode
     // body covers every keyword state.
     public List<HlslPassVariant> Variants { get; } = new();
 
+    // Independent resource/declaration scope per exact matched pair (03C).
+    public List<HlslExactVariantCase> ExactVariantCases { get; } = new();
+    public int? ExactVariantProbe { get; set; }
+
     // Lowest Unity shader target that compiles the attached bytecode. The
     // original #pragma target is not serialized, so this is inferred from the
     // shader models of the programs themselves.
@@ -267,6 +271,12 @@ public sealed class HlslPassNode
     }
 }
 
+public sealed record HlslExactVariantCase(int Ordinal, string Guard, string[] Keywords,
+    int VertexIndex, int FragmentIndex, HlslPassNode Body)
+{
+    public bool IsProjected { get; init; }
+}
+
 // A compiled keyword permutation of a pass, beyond the base body. Keywords
 // are the ones it enables that the base body does not.
 public sealed class HlslPassVariant
@@ -308,6 +318,8 @@ public sealed class HlslFunctionNode
     public string SourceName { get; init; } = "";
 
     public HlslShaderStage Stage { get; init; }
+
+    public uint[]? ImmediateConstantWords { get; init; }
 
     public HlslStructNode? InputStruct { get; set; }
     public HlslStructNode? OutputStruct { get; set; }
@@ -395,6 +407,8 @@ public sealed class HlslCBufferVariable
     public string TypeName { get; init; } = "float4"; // reconstructed from RDEF's TypeClass/TypeKind/dims
     public uint Offset { get; init; }
     public uint Size { get; init; }
+    internal CbufferStructureArray? StructureArray { get; init; }
+    internal bool PhysicalMatrixColumns { get; init; }
 
     // When non-null, this variable is a synthesized float4 array (an RDEF-less
     // cbuffer fallback: one element per accessed 16-byte slot, so the cbN[slot]

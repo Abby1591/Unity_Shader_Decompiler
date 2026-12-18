@@ -15,7 +15,8 @@ public static class CliCommand
             CliOptions.NoFuseTemps, CliOptions.NoSurfaceShaders, CliOptions.KeepPasses,
             CliOptions.KeepRegisterBindings, CliOptions.RunSpecTests, CliOptions.VerifySignatures,
             CliOptions.StripSurvivors, CliOptions.RecompileVerify, CliOptions.RecompileVerifyAll,
-            CliOptions.Disassemble, CliOptions.FaithfulnessTest
+            CliOptions.Disassemble, CliOptions.FaithfulnessTest,
+            CliOptions.ExactVariantPlan, CliOptions.ExactVariantProbe, CliOptions.ExactVariantFullScan
         };
 
         command.Validators.Add(Validate);
@@ -47,6 +48,17 @@ public static class CliCommand
         {
             result.AddError("Only one verification or analysis mode can be selected.");
         }
+
+        string? plan = result.GetValue(CliOptions.ExactVariantPlan);
+        int? probe = result.GetValue(CliOptions.ExactVariantProbe);
+        if (probe is not null && (string.IsNullOrWhiteSpace(plan) || probe < 0))
+            result.AddError("--exact-variant-probe requires --exact-variant-plan and a nonnegative ordinal.");
+        if (result.GetValue(CliOptions.ExactVariantFullScan) && string.IsNullOrWhiteSpace(plan))
+            result.AddError("--exact-variant-full-scan requires --exact-variant-plan.");
+        if (plan is not null && (string.IsNullOrWhiteSpace(plan) || !File.Exists(plan)))
+            result.AddError("Exact variant plan file not found.");
+        if (plan is not null && modes.Any(mode => result.GetValue(mode)))
+            result.AddError("Exact variant emission cannot be combined with a verification or analysis mode.");
 
         string? inputPath = result.GetValue(CliOptions.InputPath);
         if (inputPath is null)

@@ -65,6 +65,7 @@ public static partial class HlslPrettyPrinter
         IRExpression.ConstantExpression { Kind: IRExpression.ConstantExpression.ConstantKind.Int } => IRValueType.Int,
         IRExpression.ConstantExpression { Kind: IRExpression.ConstantExpression.ConstantKind.UInt } => IRValueType.UInt,
         IRExpression.RegisterExpression r => rendered ? RenderedRegisterType(r.Register, ctx) : IntegerRegisterType(r.Register, ctx),
+        IRExpression.BitFieldInsertExpression bfi when IsScalarRecoveryBfi(bfi, ctx) => IRValueType.UInt,
         IRExpression.TextureOperationExpression { Operation: IRExpression.TextureOperation.LoadStructured } load
             => StructuredLoadIntegerType(load, ctx),
         IRExpression.BinaryExpression { Operation: IRExpression.BinaryOperation.UnsignedDivide or IRExpression.BinaryOperation.Modulo } => IRValueType.UInt,

@@ -13,7 +13,7 @@ public class RecoveryCbufferTests
     {
         using var passJson = JsonDocument.Parse("""
         {"constantBuffers":[{"stage":"Vertex","slot":0,"name":"$Globals","size":32,"variables":[{"name":"_Common","offset":0,"dim":4}]},
-           {"stage":"Fragment","slot":1,"name":"UnityReflectionProbes","variables":[{"name":"_SharedProbe","offset":16,"dim":4}]}],
+           {"stage":"Fragment","slot":1,"name":"UnityReflectionProbes","size":32,"variables":[{"name":"_SharedProbe","offset":16,"dim":4}]}],
          "programBindings":{"Vertex":{"42":{"parameterIndex":0}},"Fragment":{"43":{"parameterIndex":1}}}}
         """);
         using var records = JsonDocument.Parse("""

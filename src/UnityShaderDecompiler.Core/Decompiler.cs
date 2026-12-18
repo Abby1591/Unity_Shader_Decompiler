@@ -53,6 +53,12 @@ public sealed class DecompileOptions
 
     /// <summary>Skip large diagnostic dumps but retain warnings and progress.</summary>
     public bool CompactLog { get; init; }
+
+    // Experimental 03C: validated exact-state dispatch/probe, never default.
+    public string? ExactVariantPlanPath { get; init; }
+    public int? ExactVariantProbe { get; init; }
+    /// <summary>Retain the legacy all-program IR scan for comparison/diagnostics.</summary>
+    public bool ExactVariantFullScan { get; init; }
 }
 
 /// <summary>One subprogram that produced an HLSL function.</summary>
@@ -76,6 +82,7 @@ public sealed class DecompiledSubprogram
     // The keyword set this subprogram was compiled for. Variants of one pass
     // differ only here; the pass is decompiled from the base one.
     public required string[] Keywords { get; init; }
+    public string[] LocalKeywords { get; init; } = Array.Empty<string>();
 
     // Serialized program type (DX11VertexSM40, DX11HullSM50, ...); the shader
     // model needed for the pass's #pragma target comes from this.
@@ -89,7 +96,16 @@ public sealed class DecompilationResult
     public required ShaderProject Project { get; init; }
     public required HlslShaderNode Shader { get; init; }
     public required string ShaderText { get; init; }
+    /// <summary>Materialized stage functions. In selective exact-plan mode, only emitted indices are included.</summary>
     public required IReadOnlyList<DecompiledSubprogram> Subprograms { get; init; }
+    /// <summary>Initial IR pipeline invocations; excludes per-pass isolation/re-linking.</summary>
+    public int InitialIrRuns { get; init; }
+    /// <summary>DXBC stage candidates inspected without running the initial IR pipeline.</summary>
+    public int InventoryOnlyPrograms { get; init; }
+    /// <summary>Initial full DXBC decodes (excluding later per-pass isolation).</summary>
+    public int FullDxbcDecodes { get; init; }
+    /// <summary>Initial framing-only instruction scans for unselected candidates.</summary>
+    public int InventoryDxbcScans { get; init; }
     public required IReadOnlyList<HlslPassNode> Passes { get; init; }
     public string? OutputPath { get; init; }
 }
@@ -98,7 +114,7 @@ public sealed class DecompilationResult
 /// The decompilation pipeline itself, decoupled from the CLI. Program.cs
 /// parses arguments and delegates here; tests call it directly in-process.
 /// </summary>
-public static class Decompiler
+public static partial class Decompiler
 {
     private static TextWriter Log(DecompileOptions options) =>
         options.Verbose ? Console.Out : TextWriter.Null;
@@ -116,6 +132,19 @@ public static class Decompiler
         ArgumentNullException.ThrowIfNull(project);
         options ??= new DecompileOptions();
         TextWriter log = Log(options);
+        if (options.ExactVariantProbe is not null && options.ExactVariantPlanPath is null)
+            throw new ArgumentException("Exact variant probe requires an exact variant plan.");
+        using var profile = new DecompileProfile(options.ExactVariantPlanPath is not null && options.Verbose, log);
+        profile.Snapshot("start");
+        var planStamp = profile.Start();
+        var exactPlan = options.ExactVariantPlanPath is { } planPath
+            ? ExactVariantPlan.Load(project, planPath) : null;
+        profile.End("plan-load", planStamp);
+        profile.Snapshot("after-plan");
+        if (options.ExactVariantFullScan && exactPlan is null)
+            throw new ArgumentException("Exact variant full scan requires an exact variant plan.");
+        if (options.ExactVariantProbe is < 0)
+            throw new ArgumentException("Exact variant probe must be nonnegative.");
 
         log.WriteLine("Unity Shader Parser");
         log.WriteLine("-------------------");
@@ -136,7 +165,13 @@ public static class Decompiler
         // Unity 2019.3+ (including Unity 6) serialized shader-blob entry
         // layout: every subprogram entry carries an explicit segment index.
         int[] version = { 2022, 3, 62 };
+        var tableStamp = profile.Start();
         var program = new ShaderProgram(reader, version);
+        var parameterEntries = program.ParameterEntries(project.Metadata.Raw,
+            project.Metadata.SubShaders.SelectMany(ss => ss.Passes)
+                .SelectMany(pass => pass.ProgramIndices.Values).SelectMany(indices => indices));
+        profile.End("blob-table", tableStamp);
+        log.WriteLine($"Blob parameter entries: {parameterEntries.Count} excluded by metadata.");
 
         log.WriteLine($"SubPrograms: {program.entries.Length}");
         log.WriteLine();
@@ -151,7 +186,16 @@ public static class Decompiler
         log.WriteLine("Loading SubPrograms...");
         log.WriteLine();
 
-        program.Read(reader, 0);
+        // Preserve the full legacy scan for diagnostic modes. Selective exact
+        // plans stream entries rather than retaining every serialized byte array.
+        var requiredPrograms = exactPlan is not null && !options.ExactVariantFullScan &&
+            !options.SaveSubprograms && !options.DumpStages
+            ? exactPlan.RequiredProgramIndices(options.ExactVariantProbe) : null;
+        var loadStamp = profile.Start();
+        if (requiredPrograms is null)
+            program.Read(reader, 0, parameterEntries);
+        profile.End("initial-subprogram-load", loadStamp);
+        profile.Snapshot("after-blob-table");
 
         if (options.OutRoot is { } createRoot)
             Directory.CreateDirectory(createRoot);
@@ -173,10 +217,22 @@ public static class Decompiler
             .SelectMany(ss => ss.Passes)
             .ToList();
         var candidates = new List<DecompiledSubprogram>();
+        var exactInventory = new Dictionary<int, ExactVariantCandidate>();
+        // Explicit all-program artifacts and IR stage dumps retain their old
+        // scope. Ordinary exact plans use the same validated inventory without
+        // retaining IR/AST for unselected programs.
+        int initialIrRuns = 0, inventoryOnlyPrograms = 0;
+        int fullDxbcDecodes = 0, inventoryDxbcScans = 0;
+        if (exactPlan is not null)
+            log.WriteLine(requiredPrograms is null ? "Exact selection: full scan" :
+                $"Exact selection: {requiredPrograms.Count} requested unique indices (inventory remains complete)");
 
         for (int i = 0; i < program.m_SubPrograms.Length; i++)
         {
-            var sp = program.m_SubPrograms[i];
+            if (exactPlan is not null && i % 256 == 0) profile.Snapshot($"scan-{i}");
+            var entryStamp = profile.Start();
+            var sp = requiredPrograms is null ? program.m_SubPrograms[i] : program.ReadSubProgram(reader, i, 0, parameterEntries);
+            profile.End("read-entry", entryStamp);
 
             log.WriteLine($"========== SubProgram {i} ==========");
 
@@ -210,7 +266,13 @@ public static class Decompiler
                 // Classifier: kind + (for non-compute) the 0x26-byte header
                 // of 4 per-class resource EXTENTS + flag byte. The header is
                 // the only RDEF metadata guaranteed to survive the strip.
-                UnityShaderBlob blob = UnityShaderBlob.Parse(sp.m_ProgramCode, "shipped");
+                bool unselected = requiredPrograms is not null && !requiredPrograms.Contains(i);
+                // Strict diagnostics still decode all operands. Ordinary selective
+                // plans retain full candidate/signature validation and framing checks.
+                bool framingOnly = unselected && !options.FailOnError;
+                var decodeStamp = profile.Start();
+                UnityShaderBlob blob = UnityShaderBlob.ParseForDecompiler(sp.m_ProgramCode,
+                    "shipped", framingOnly, out var parsedDxbc);
                 UnityNonComputeHeader? header = blob.Header;
                 if (header is { } h)
                     log.WriteLine(
@@ -231,8 +293,11 @@ public static class Decompiler
 
                 log.WriteLine($"DXBC Size: {dxbc.Length} bytes");
 
-                var dxbcFile = new DxbcFile();
-                dxbcFile.Load(dxbc);
+                var dxbcFile = parsedDxbc ?? new DxbcFile();
+                if (parsedDxbc is null)
+                    dxbcFile.Load(dxbc, framingOnly);
+                profile.End(framingOnly ? "inventory-dxbc" : "full-dxbc", decodeStamp);
+                if (framingOnly) inventoryDxbcScans++; else fullDxbcDecodes++;
 
                 if (options.SaveSubprograms && options.OutRoot is { } dxbcRoot)
                 {
@@ -241,7 +306,29 @@ public static class Decompiler
                     log.WriteLine($"Saved: {dxbcPath}");
                 }
 
+                if (unselected)
+                {
+                    if (HlslAstBuilder.StageFromProgramType(sp.m_ProgramType) is { } stage)
+                    {
+                        if (dxbcFile.Shader is null)
+                            throw new InvalidDataException("DXBC stage candidate has no shader instruction chunk.");
+                        exactInventory.Add(i, new ExactVariantCandidate(i, stage,
+                            sp.m_Keywords ?? Array.Empty<string>(), sp.m_LocalKeywords ?? Array.Empty<string>(),
+                            dxbcFile.InputSignature?.Elements, dxbcFile.OutputSignature?.Elements,
+                            exactPlan?.SchemaVersion == 4 ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(dxbc)) : null));
+                        inventoryOnlyPrograms++;
+                        foreach (var warning in dxbcFile.Shader.Warnings)
+                            log.WriteLine(warning);
+                    }
+                    log.WriteLine("Exact selection: inventory only (IR/AST skipped).");
+                    log.WriteLine();
+                    continue;
+                }
+
+                initialIrRuns++;
+                var irStamp = profile.Start();
                 IRPipeline.Result pipelineResult = IRPipeline.Run(dxbcFile, options.DumpStages, options.FailOnError);
+                profile.End("initial-ir", irStamp);
 
                 if (options.DumpStages)
                 {
@@ -332,6 +419,7 @@ public static class Decompiler
                 // to and the variant it pairs with are resolved after the
                 // loop (see BuildVariantPasses), so just stash the function +
                 // the data the pairing needs.
+                var astStamp = profile.Start();
                 HlslFunctionNode? function = HlslAstBuilder.BuildFunction(
                     $"program{i}",
                     sp.m_ProgramType,
@@ -341,6 +429,7 @@ public static class Decompiler
                     dxbcFile.OutputSignature,
                     dxbcFile.PatchConstantSignature);
 
+                profile.End("initial-ast", astStamp);
                 if (function is null)
                 {
                     log.WriteLine($"Stage 2: {sp.m_ProgramType} has no HLSL AST mapping (not DX11 SM4/5), skipped.");
@@ -361,8 +450,14 @@ public static class Decompiler
                         InputInterpolators = InterfaceInterpKey(dxbcFile.InputSignature?.Elements),
                         OutputInterpolators = InterfaceInterpKey(dxbcFile.OutputSignature?.Elements),
                         Keywords = sp.m_Keywords ?? Array.Empty<string>(),
+                        LocalKeywords = sp.m_LocalKeywords ?? Array.Empty<string>(),
                         ProgramType = sp.m_ProgramType,
                     });
+                    if (exactPlan is not null)
+                        exactInventory.Add(i, new ExactVariantCandidate(i, function.Stage,
+                            sp.m_Keywords ?? Array.Empty<string>(), sp.m_LocalKeywords ?? Array.Empty<string>(),
+                            dxbcFile.InputSignature?.Elements, dxbcFile.OutputSignature?.Elements,
+                            exactPlan?.SchemaVersion == 4 ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(dxbc)) : null));
                     log.WriteLine($"Stage 2: collected {function.Stage} function '{function.Name}' (subprogram {i}).");
                 }
 
@@ -390,15 +485,27 @@ public static class Decompiler
 
         log.WriteLine();
 
+        profile.Snapshot("after-initial-scan");
+        if (exactPlan is not null)
+            log.WriteLine($"DXBC initial decode: {fullDxbcDecodes} full; {inventoryDxbcScans} framing-only (excluding per-pass isolation).");
+        var attachStamp = profile.Start();
         // Stage 2b — recover the pass each candidate belongs to from the
         // serialization order and emit one pass per distinct compiled
         // (vertex, fragment) variant pair.
         log.WriteLine($"Collected {candidates.Count} HLSL stage candidates from {program.entries.Length} subprogram entries.");
-        BuildVariantPasses(astShader, allPasses, candidates, log);
-
-        ApplyGrabTextures(astShader);
+        if (exactPlan is not null)
+            log.WriteLine($"Exact inventory: {exactInventory.Count} stage candidates; initial IR runs: {initialIrRuns}; inventory-only: {inventoryOnlyPrograms}.");
+        if (exactPlan is null)
+        {
+            BuildVariantPasses(astShader, allPasses, candidates, log);
+            ApplyGrabTextures(astShader);
+        }
+        else
+            BuildExactVariantPasses(astShader, candidates, exactInventory, exactPlan, project.Metadata, options.ExactVariantProbe, log);
 
         log.WriteLine();
+        profile.End("attach-and-isolate", attachStamp);
+        profile.Snapshot("after-attach");
         log.WriteLine("HLSL AST (Stage 2)");
         log.WriteLine("-------------------");
         log.WriteLine($"Shader '{astShader.Name}', {astShader.Properties.Count} properties, {astShader.SubShaders.Count} subshaders");
@@ -410,8 +517,13 @@ public static class Decompiler
                 $"structs={pass.Structs.Count} resources={pass.Resources.Count}");
         }
 
+        var printStamp = profile.Start();
         string text = HlslPrettyPrinter.Print(
             astShader, options.FuseTemps, !options.KeepRegisterBindings);
+        profile.End("pretty-print", printStamp);
+        profile.Snapshot("after-print");
+        if (exactPlan?.SchemaVersion is 2 or 4)
+            text = "// 03F.8 experimental projected-stage plan; not an exact dispatch or runtime shader.\n" + text;
 
         // Stage 13.5 — surface-shader recognition: when a pass carries the
         // compiled signature of a `#pragma surface surf ...` source, rewrite
@@ -419,7 +531,7 @@ public static class Decompiler
         // original HLSLPROGRAM passes are kept as a comment only with
         // --keep-passes; by default the output is just the reconstructed
         // source so surface shaders match their original line count.
-        if (options.ReconstructSurfaceShaders)
+        if (options.ReconstructSurfaceShaders && exactPlan is null)
         {
             string? reconstructed = HlslSurfaceShaderRecognizer.TryReconstruct(
                 text, project.Metadata, options.KeepPasses);
@@ -433,13 +545,18 @@ public static class Decompiler
         string? outputPath = null;
         if (options.OutRoot is { } outRoot)
         {
-            outputPath = Path.Combine(outRoot, SafeFileName(astShader.Name) + ".shader");
+            string extension = exactPlan is null ? ".shader" : exactPlan.SchemaVersion is 2 or 4
+                ? (options.ExactVariantProbe is { } projectedProbe ? $"_ProjectedProbe{projectedProbe}.shader" : "_ProjectedDispatch.shader.txt")
+                : options.ExactVariantProbe is { } probe ? $"_ExactProbe{probe}.shader" : "_ExactDispatch.shader.txt";
+            outputPath = Path.Combine(outRoot, SafeFileName(astShader.Name) + extension);
             File.WriteAllText(outputPath, text);
             log.WriteLine();
             log.WriteLine($"Stage 13/14: full shader written to {outputPath} ({text.Length} chars)");
         }
 
         log.WriteLine();
+        profile.Snapshot("end");
+        profile.Report();
         log.WriteLine("Finished.");
 
         return new DecompilationResult
@@ -448,6 +565,10 @@ public static class Decompiler
             Shader = astShader,
             ShaderText = text,
             Subprograms = candidates,
+            InitialIrRuns = initialIrRuns,
+            InventoryOnlyPrograms = inventoryOnlyPrograms,
+            FullDxbcDecodes = fullDxbcDecodes,
+            InventoryDxbcScans = inventoryDxbcScans,
             Passes = astShader.SubShaders.SelectMany(ss => ss.Passes).ToList(),
             OutputPath = outputPath,
         };
@@ -839,7 +960,7 @@ public static class Decompiler
             var same = existing.Variables.FirstOrDefault(w => w.Name == v.Name);
             if (same is not null)
             {
-                if (same.Offset != v.Offset || same.TypeName != v.TypeName || same.ArraySize != v.ArraySize)
+                if (same.Offset != v.Offset || same.TypeName != v.TypeName || same.ArraySize != v.ArraySize || same.PhysicalMatrixColumns != v.PhysicalMatrixColumns)
                     log.WriteLine($"WARNING: incompatible recovered member {res.Name}.{v.Name}; first declaration retained, layout is not faithful.");
                 continue;
             }
@@ -1036,6 +1157,8 @@ public static class Decompiler
                 {
                     Name = name,
                     TypeName = v.TypeName,
+                    PhysicalMatrixColumns = v.PhysicalMatrixColumns,
+                    StructureArray = v.StructureArray,
                     Offset = v.Offset,
                     Size = v.Size,
                     ArraySize = v.ArraySize,

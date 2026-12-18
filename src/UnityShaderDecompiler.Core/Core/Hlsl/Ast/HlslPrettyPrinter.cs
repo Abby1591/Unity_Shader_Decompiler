@@ -185,6 +185,12 @@ public static partial class HlslPrettyPrinter
 
         PrintTags(sb, pass.Tags, indent: "            ");
         PrintRenderState(sb, pass.State);
+        if (pass.ExactVariantCases.Count > 0)
+        {
+            PrintExactVariantProgram(sb, pass, fuseTemps, stripRegisterBindings);
+            sb.Append("        }\n");
+            return;
+        }
 
         // A pass whose program is not in the blob (no decompiled functions)
         // keeps its name, tags, render state and index, but gets no HLSL:
@@ -558,7 +564,7 @@ public static partial class HlslPrettyPrinter
         return renames;
     }
 
-    private static void PrintResource(StringBuilder sb, HlslResourceNode res, bool stripRegisterBindings, Dictionary<string, string>? cbufferRenames = null)
+    private static void PrintResource(StringBuilder sb, HlslResourceNode res, bool stripRegisterBindings, Dictionary<string, string>? cbufferRenames = null, HlslCBufferVariable? extentPadding = null)
     {
         // Unity standard cbuffers are assigned to per-stage slots by Unity's
         // compiler from the cbuffer NAME alone — an explicit register binding
@@ -585,6 +591,16 @@ public static partial class HlslPrettyPrinter
                     ? $"_{res.Name.TrimStart('_')}CB_b{res.Slot}"
                     : res.Name;
 
+                // 03C.4: these types are synthetic names, but member names,
+                // declaration order, stride and array extent are binary-backed.
+                foreach (var v in res.Variables.Where(v => v.StructureArray is not null))
+                {
+                    var structure = v.StructureArray!;
+                    sb.Append("            struct ").Append(structure.TypeName).Append("\n            {\n");
+                    for (int field = 0; field < structure.Fields.Length; field++)
+                        sb.Append("                ").Append(structure.MatrixAt(field) ? "column_major " : "").Append(structure.FieldTypeAt(field)).Append(" ").Append(structure.Fields[field]).Append(";\n");
+                    sb.Append("            };\n");
+                }
                 if (res.RecoveryFallback)
                     sb.Append("            // WARNING: unresolved cbuffer reads; placeholder, not original runtime data.\n");
                 sb.Append("            cbuffer ").Append(cbufferName);
@@ -678,7 +694,7 @@ public static partial class HlslPrettyPrinter
                         continue;
                     }
 
-                    sb.Append("                ").Append(v.TypeName).Append(' ').Append(v.Name);
+                    sb.Append("                ").Append(v.PhysicalMatrixColumns ? "column_major " : "").Append(v.TypeName).Append(' ').Append(v.Name);
                     if (v.ArraySize is { } arrLen)
                         sb.Append('[').Append(arrLen).Append(']');
 
@@ -709,6 +725,16 @@ public static partial class HlslPrettyPrinter
                             sb.Append(" : packoffset(").Append(po).Append(')');
                     }
                     sb.Append(";\n");
+                }
+                // 03C.3a: the exact-pair stereo extent is a declaration-only
+                // reservation, not a recovered member or an operand target.
+                // Do not emit it if explicit offsets were abandoned or if
+                // member renaming dropped any declarations.
+                if (extentPadding is { ArraySize: { } paddingCount } && needPackoffset && skipNames.Count == 0)
+                {
+                    sb.Append("                // Recovery 03C.3a: preserve binary-declared cbuffer extent; unused reserved tail.\n");
+                    sb.Append("                float4 ").Append(extentPadding.Name).Append('[').Append(paddingCount)
+                        .Append("] : packoffset(c").Append(extentPadding.Offset / 16).Append(");\n");
                 }
                 sb.Append("            };\n");
                 break;
@@ -780,6 +806,10 @@ public static partial class HlslPrettyPrinter
     private sealed class PrintContext
     {
         public HashSet<string> Declared { get; } = new();
+        // Per-function identifiers: semantic labels are hints, not storage identities.
+        public Dictionary<(IRStorageLocation Location, string Lanes, int? Version), string> TempIdentifiers { get; } = new();
+        public Dictionary<string, (IRStorageLocation Location, string Lanes, int? Version)> TempIdentifierOwners { get; } = new(StringComparer.Ordinal);
+
         public Dictionary<string, IRValueType> IntegerLocals { get; } = new();
         public HashSet<string> RecoveredMergeLocals { get; } = new();
         public Dictionary<(IRStorageLocation Location, int Version), IRValueType> IntegerLanes { get; } = new();
@@ -820,6 +850,7 @@ public static partial class HlslPrettyPrinter
         // output fields named by OSGN.
         public Dictionary<uint, HlslPatchConstantField> PatchConstantFields { get; init; } = new();
         public bool IsPatchConstantFunction { get; init; }
+        public int ImmediateConstantCount { get; init; }
 
         // Unity source macros whose recognized bytecode idioms were reverted
         // to macro calls (e.g. UnityObjectToClipPos). The printer emits a
@@ -956,6 +987,7 @@ public static partial class HlslPrettyPrinter
             OutputElements = fn.OutputElementsByRegister,
             PatchConstantFields = fn.PatchConstantFields,
             IsPatchConstantFunction = fn.IsPatchConstantFunction,
+            ImmediateConstantCount = (fn.ImmediateConstantWords?.Length ?? 0) / 4,
         };
         if (cbufferRenames is not null)
             foreach (var (old, fresh) in cbufferRenames)
@@ -981,6 +1013,8 @@ public static partial class HlslPrettyPrinter
 
         if (fn.OutputStruct is not null)
             sb.Append("                ").Append(outType).Append(" o = (").Append(outType).Append(")0;\n");
+
+        PrintImmediateConstantBuffer(sb, fn.ImmediateConstantWords);
 
         HlslSemanticNaming.Apply(fn.Statements, cbuffers, stageInputs, stageOutputs);
 

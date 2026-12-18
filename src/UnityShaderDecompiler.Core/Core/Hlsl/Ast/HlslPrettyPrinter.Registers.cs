@@ -256,7 +256,9 @@ public static partial class HlslPrettyPrinter
 
         if (reg.Indices.Count >= 2
             && ctx.Cbuffers.TryGetValue((int)reg.Indices[0], out CbufferMetadata? cb)
-            && ResolveCbufferRead(cb, reg, renames: ctx.CbufferVarRenames) is { } named)
+            && ResolveCbufferRead(cb, reg, renames: ctx.CbufferVarRenames,
+                relativeIndex: (cb.VerifiedDynamicStructureSlots > 0 || reg.ProvenRelativeCbufferIndices is not null || reg.ProvenRelativeCbufferAlignment != 0) && reg.RelativeIndices[1] is { } relative
+                    ? RenderNumericBitView(relative, IRValueType.UInt, ctx) : null) is { } named)
             return named;
 
         return CbufferElementName(reg, ctx) + MaskOrSwizzleSuffix(reg);
@@ -268,17 +270,27 @@ public static partial class HlslPrettyPrinter
     // The naming heuristic can opt out of constructors: it needs identifiers.
     internal static string? ResolveCbufferRead(CbufferMetadata cb, IRRegister reg,
         bool allowComposite = true, IReadOnlyDictionary<string, string>? renames = null,
-        IRValueType view = IRValueType.Float)
+        IRValueType view = IRValueType.Float, string? relativeIndex = null)
     {
-        if (reg.Indices.Count < 2 || reg.RelativeIndices.Any(r => r is not null)) return null;
+        if (reg.Indices.Count < 2) return null;
+        if (reg.RelativeIndices.Any(r => r is not null))
+            return allowComposite ? ResolvePackedStructureRead(cb, reg, relativeIndex, renames, view)
+                ?? ResolveMixedLodStructureRead(cb, reg, relativeIndex, renames, view)
+                ?? ResolveAlignedMatrixStructureRead(cb, reg, relativeIndex, renames, view)
+                ?? ResolveDeclaredStructureRead(cb, reg, relativeIndex, renames, view)
+                ?? ResolveProvenArrayRead(cb, reg, relativeIndex, renames, view) : null;
         int[] comps = ReadComponentIndices(reg).ToArray();
         if (comps.Length == 0 || comps.Any(c => c < 0 || c > 3)) return null;
         long slotStart = (long)reg.Indices[1] * 16;
+        if (cb.VerifiedDynamicStructureSlots > 0 && reg.Indices[1] >= (uint)cb.VerifiedDynamicStructureSlots)
+            return null; // No named runtime member authorized beyond the raw declaration.
+        // Structure access is an expression, not a semantic naming hint.
+        if (cb.Variables.Any(v => v.StructureArray is not null) &&
+            (!allowComposite || reg.Indices.Count != 2 || reg.SymbolicName is not null || reg.Indices[0] != (uint)cb.Slot)) return null;
         foreach (var v in cb.Variables.OrderBy(x => x.SizeBytes))
         {
-            if (ResolveCbufferMember(v, slotStart, comps) is { } member)
-                return allowComposite ? CbufferBitView(RenameCbufferMember(member, renames), v.ScalarType, view)
-                    : RenameCbufferMember(member, renames);
+            if (ResolveCbufferMember(v, slotStart, comps, renames, allowComposite) is { } member)
+                return allowComposite ? CbufferBitView(member, v.ScalarType, view) : member;
         }
 
         if (!allowComposite || comps.Length < 2) return null;
@@ -290,9 +302,9 @@ public static partial class HlslPrettyPrinter
             string? value = null;
             foreach (var v in cb.Variables)
             {
-                if (ResolveCbufferMember(v, slotStart, new[] { component }) is not { } member) continue;
+                if (ResolveCbufferMember(v, slotStart, new[] { component }, renames) is not { } member) continue;
                 if (value is not null) return null;
-                value = CbufferBitView(RenameCbufferMember(member, renames), v.ScalarType, view);
+                value = CbufferBitView(member, v.ScalarType, view);
             }
             if (value is null) return null;
             values.Add(value);
@@ -334,10 +346,48 @@ public static partial class HlslPrettyPrinter
     }
 
     // Resolve only reads fully contained in one metadata member. For arrays,
-    // padding is excluded; for matrices preserve the existing row convention.
-    private static string? ResolveCbufferMember(CbufferVariableMetadata v, long slotStart, int[] comps)
+    // padding is excluded. A physical column is a row of transpose(M).
+    // Semantic naming requests still receive legacy identifier hints, not HLSL expressions.
+    private static string? ResolveCbufferMember(CbufferVariableMetadata v, long slotStart, int[] comps,
+        IReadOnlyDictionary<string,string>? renames = null, bool renderColumns = true)
     {
         if (v.Offset < 0 || v.SizeBytes <= 0 || string.IsNullOrEmpty(v.Name)) return null;
+        if (v.StructureArray is { } structure)
+        {
+            long local = slotStart - v.Offset;
+            if (local < 0 || local % 16 != 0 || local >= v.SizeBytes || structure.Stride <= 0) return null;
+            long index = local / structure.Stride;
+            int slot = (int)(local % structure.Stride / 16);
+            if (structure.PackedWidths is not null)
+                return PackedStructureSlot(v, slot, index.ToString(System.Globalization.CultureInfo.InvariantCulture), comps, renames);
+            if (structure.LodFadeTail)
+            {
+                if (structure.Stride != 80 || structure.Fields.Length != 2 || slot > 4) return null;
+                string root = $"{v.Name}[{index}]";
+                if (slot == 4)
+                {
+                    if (comps.Any(c => c >= 2)) return null; // padding is not a named value
+                    string tail = root + "." + structure.Fields[1];
+                    if (!comps.SequenceEqual(Enumerable.Range(0, 2)))
+                        tail += "." + string.Concat(comps.Select(c => ComponentLetters[c]));
+                    return RenameCbufferMember(tail, renames);
+                }
+                string matrixName = root + "." + structure.Fields[0];
+                string column = renderColumns ? MatrixColumnAccess(matrixName, slot.ToString(), renames) : matrixName + $"[{slot}]";
+                if (!comps.SequenceEqual(Enumerable.Range(0, 4)))
+                    column += "." + string.Concat(comps.Select(c => ComponentLetters[c]));
+                return renderColumns ? column : RenameCbufferMember(column, renames);
+            }
+            if (structure.Stride != structure.Fields.Length * structure.FieldSlots * 16) return null;
+            int field = slot / structure.FieldSlots;
+            string access = $"{v.Name}[{index}].{structure.Fields[field]}";
+            if (structure.MatrixFields)
+                access = renderColumns ? MatrixColumnAccess(access, (slot % structure.FieldSlots).ToString(), renames)
+                    : access + $"[{slot % structure.FieldSlots}]";
+            string result = comps.SequenceEqual(Enumerable.Range(0, 4)) ? access
+                : access + "." + string.Concat(comps.Select(c => ComponentLetters[c]));
+            return structure.MatrixFields && renderColumns ? result : RenameCbufferMember(result, renames);
+        }
         bool matrix = v.IsMatrix || v.RowCount > 0;
         int width = matrix ? 4 : Math.Clamp(v.Dim, 1, 4);
         int stride = matrix ? v.Rows * 16 : 16;
@@ -355,13 +405,14 @@ public static partial class HlslPrettyPrinter
         {
             int row = (int)(offsets[0] / 16);
             if (row >= v.Rows || offsets.Any(o => o / 16 != row)) return null;
-            name += $"[{row}]";
+            name = v.PhysicalMatrixColumns && renderColumns ? MatrixColumnAccess(name, row.ToString(), renames) : name + $"[{row}]";
             offsets = offsets.Select(o => o % 16).ToArray();
         }
         if (offsets.Any(o => o % 4 != 0 || o / 4 >= width)) return null;
         var lanes = offsets.Select(o => (int)(o / 4)).ToArray();
-        if (lanes.SequenceEqual(Enumerable.Range(0, width))) return name;
-        return name + "." + string.Concat(lanes.Select(c => ComponentLetters[c]));
+        if (!lanes.SequenceEqual(Enumerable.Range(0, width)))
+            name += "." + string.Concat(lanes.Select(c => ComponentLetters[c]));
+        return v.PhysicalMatrixColumns && renderColumns ? name : RenameCbufferMember(name, renames);
     }
 
     // Component indices the read touches, in order (with repeats for a
@@ -411,11 +462,38 @@ public static partial class HlslPrettyPrinter
     // by either dropping the copy or declaring the scalar uninitialized.
     private static string ScalarIdentifier(IRRegister reg, int component, PrintContext ctx)
     {
+        return LocalIdentifier(reg, [component], ctx);
+    }
+
+    // Allocate the final identifier, not the semantic base label. Different
+    // registers can have the same label, component mask and SSA counter.
+    // All declaration paths, type recovery, phi hoisting and scalar reads
+    // must use this same allocator. A phi copy to the same storage/version
+    // intentionally reuses the identifier even if its label differs.
+    private static string LocalIdentifier(IRRegister reg, List<int> active, PrintContext ctx)
+    {
+        string letters = string.Concat(active.Select(c => ComponentLetters[c]));
         string bare = BaseIdentifier(reg, ctx);
-        int? version = reg.SsaVersion[component];
-        return version is { } v
-            ? $"{bare}_{ComponentLetters[component]}_{v}"
-            : $"{bare}_{ComponentLetters[component]}";
+        int? version = reg.SsaVersion[active[0]];
+        string tail = version is { } v ? $"_{letters}_{v}" : $"_{letters}";
+        string candidate = bare + tail;
+        // This fix concerns ordinary SSA temporaries. Dynamically indexed
+        // storage requires its own address model; do not collapse it here.
+        if (reg.RegisterType != RegisterType.Temp || reg.RelativeIndices.Any(i => i is not null))
+            return candidate;
+        var identity = (LocationOf(reg, active[0]), letters, version);
+        if (ctx.TempIdentifiers.TryGetValue(identity, out string? existing))
+            return existing;
+        int collision = 0;
+        while (ctx.TempIdentifierOwners.ContainsKey(candidate))
+        {
+            ++collision;
+            string suffix = collision == 1 ? $"_r{reg.Index}" : $"_r{reg.Index}_{collision}";
+            candidate = bare + suffix + tail;
+        }
+        ctx.TempIdentifiers.Add(identity, candidate);
+        ctx.TempIdentifierOwners.Add(candidate, identity);
+        return candidate;
     }
 
     // Reads a Temp/IndexableTemp register for use on the RHS of an
@@ -594,6 +672,9 @@ public static partial class HlslPrettyPrinter
 
             RegisterType.ConstantBuffer =>
                 RenderCbufferRead(reg, ctx),
+
+            RegisterType.ImmediateConstantBuffer =>
+                RenderImmediateConstantRead(reg, IRValueType.Float, ctx),
 
             RegisterType.Resource or RegisterType.Sampler or RegisterType.Uav or RegisterType.UnorderedAccessView =>
                 // Texture/sampler/UAV objects are not vector values — the
@@ -850,10 +931,7 @@ public static partial class HlslPrettyPrinter
         if (active.Count > 1 && !sameVersion)
             return null;
 
-        string letters = string.Concat(active.Select(c => ComponentLetters[c]));
-        string bare = BaseIdentifier(dest, ctx);
-        int? version = dest.SsaVersion[active[0]];
-        return version is { } v ? $"{bare}_{letters}_{v}" : $"{bare}_{letters}";
+        return LocalIdentifier(dest, active, ctx);
     }
 
     private static IEnumerable<string> RenderAssignmentLines(IRRegister dest, IRExpression expr, PrintContext ctx)
@@ -934,10 +1012,8 @@ public static partial class HlslPrettyPrinter
 
         if (active.Count == 1 || sameVersion)
         {
-            string letters = string.Concat(active.Select(c => ComponentLetters[c]));
-            string bare = BaseIdentifier(dest, ctx);
             int? version = dest.SsaVersion[active[0]];
-            string name = version is { } v ? $"{bare}_{letters}_{v}" : $"{bare}_{letters}";
+            string name = LocalIdentifier(dest, active, ctx);
 
             // Register the identifier this write declares for each written
             // component so later reads reference this same name (swizzling
@@ -1266,10 +1342,7 @@ public static partial class HlslPrettyPrinter
 
         if (active.Count == 1 || sameVersion)
         {
-            string letters = string.Concat(active.Select(c => ComponentLetters[c]));
-            string bare = BaseIdentifier(dest, ctx);
-            int? version = dest.SsaVersion[active[0]];
-            string name = version is { } v ? $"{bare}_{letters}_{v}" : $"{bare}_{letters}";
+            string name = LocalIdentifier(dest, active, ctx);
             result.Add((name, active.Count));
         }
         else
@@ -1310,6 +1383,7 @@ public static partial class HlslPrettyPrinter
         // HLSL has no bfi/bfe builtins; expand the bitfield forms inline.
         // shortcut: bfe's sign-extend shift is UB for width 0 or 32, which
         // DXBC does not emit; guard if a shader ever hits it.
+        IRExpression.BitFieldInsertExpression bfi when IsScalarRecoveryBfi(bfi, ctx) => RenderScalarRecoveryBfi(bfi, ctx),
         IRExpression.BitFieldInsertExpression bfi =>
             $"((((uint)({RenderExpression(bfi.Base, ctx)}) & ~({MaskOf(bfi.Width, ctx)} << ({RenderExpression(bfi.Offset, ctx)})))"
             + $" | (((uint)({RenderExpression(bfi.Insert, ctx)}) & {MaskOf(bfi.Width, ctx)}) << ({RenderExpression(bfi.Offset, ctx)}))))",
@@ -1518,13 +1592,17 @@ public static partial class HlslPrettyPrinter
     // it was asking for.
     private static string RenderNumericBitView(IRExpression value, IRValueType target, PrintContext ctx)
     {
+        if (value is IRExpression.RegisterExpression { Register.RegisterType: RegisterType.ImmediateConstantBuffer } icb)
+            return ApplyRegisterModifier(icb.Register.Modifier, RenderImmediateConstantRead(icb.Register, target, ctx));
         // Carry the requested domain through raw-word selection and swizzles.
         // Casting the finished float vector is too late: subnormal bit
         // patterns may already have been folded away by the HLSL compiler.
         if (target is IRValueType.Int or IRValueType.UInt)
         {
             if (value is IRExpression.RegisterExpression r && TypedCbuffer(r.Register, ctx) is { } cb
-                && ResolveCbufferRead(cb, r.Register, renames: ctx.CbufferVarRenames, view: target) is { } typed)
+                && ResolveCbufferRead(cb, r.Register, renames: ctx.CbufferVarRenames, view: target,
+                    relativeIndex: (cb.VerifiedDynamicStructureSlots > 0 || r.Register.ProvenRelativeCbufferIndices is not null || r.Register.ProvenRelativeCbufferAlignment != 0) && r.Register.RelativeIndices[1] is { } relative
+                        ? RenderNumericBitView(relative, IRValueType.UInt, ctx) : null) is { } typed)
                 return typed;
             if (value is IRExpression.SwizzleExpression sw && (HasRawWordSyntax(sw.Value) || IsCbufferWordRead(sw.Value, ctx)))
                 return RenderSwizzle(sw, ctx, target);

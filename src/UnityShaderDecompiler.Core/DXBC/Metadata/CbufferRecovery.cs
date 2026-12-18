@@ -6,7 +6,7 @@ namespace UnityShaderDecompiler.Core.DXBC.Metadata;
 
 // Recovery 02A.2: Unity 2021 parameter records are program-local. Do not
 // identify buffers from register numbers in a different stage or variant.
-public static class CbufferRecovery
+public static partial class CbufferRecovery
 {
     public static void Attach(PassMetadata pass, JsonElement passJson, JsonElement records)
     {
@@ -55,7 +55,15 @@ public static class CbufferRecovery
     public static List<CbufferMetadata> Resolve(JsonElement record, IEnumerable<CbufferMetadata> common, string stage, JsonElement commonBindings = default)
     {
         var result = new List<CbufferMetadata>();
-        var shared = common.Where(c => c.Stage == stage || c.Stage == "").ToList();
+        // 03C.1: metadata.py emits size=0 for layouts synthesized by
+        // borrowing members from other passes/stages with the same name.
+        // These are useful only to the old metadata-only path. A binary
+        // parameter record may use a different packing for the same buffer
+        // (e.g. ForwardAdd $Globals with or without a light matrix).
+        // Never allow an inferred/unknown-size layout to contribute members
+        // or serve as evidence of an implicit binding. Explicit common
+        // bindings below remain valid even when no common definition exists.
+        var shared = common.Where(c => (c.Stage == stage || c.Stage == "") && c.LayoutBytes > 0).ToList();
         var definitions = Array(record, "constantBuffers").Where(b => BufferName(Name(b))).ToList();
         var rawBindings = Array(record, "constantBufferBindings")
             .Select(b => (Name: Name(b), Slot: Int(b, "slot"))).Where(b => b.Slot >= 0).Distinct().ToList();
@@ -102,7 +110,7 @@ public static class CbufferRecovery
                 bool matrix = v.TryGetProperty("isMatrix", out var m) && m.ValueKind == JsonValueKind.True;
                 if (matrix && type != 0) continue;
                 if (cols < 1 || cols > 4 || count < 0 || count > 4096 || (matrix ? rows != 4 || cols != 4 : rows != 1)) continue;
-                var member = new CbufferVariableMetadata { Name = Name(v), Offset = Int(v, "offset"), SerializedType = type, Dim = cols, RowCount = matrix ? rows : 0, IsMatrix = matrix, ArraySize = count };
+                var member = new CbufferVariableMetadata { Name = Name(v), Offset = Int(v, "offset"), SerializedType = type, Dim = cols, RowCount = matrix ? rows : 0, IsMatrix = matrix, ArraySize = count, FromBinaryRecord = true };
                 if (Fits(member, bytes)) vars.Add(member);
             }
             // Common variables may be serialized separately from each record.
@@ -111,10 +119,18 @@ public static class CbufferRecovery
             foreach (var cb in shared.Where(c => c.Name == bind.Name))
                 foreach (var v in cb.Variables)
                     if (!localNames.Contains(v.Name) && Fits(v, bytes) && !vars.Any(w => w.Name == v.Name || Overlap(w, v)))
-                        vars.Add(v);
+                        vars.Add((v.IsMatrix || v.RowCount > 0) ? new CbufferVariableMetadata
+                        {
+                            Name = v.Name, Offset = v.Offset, SerializedType = v.SerializedType,
+                            Dim = v.Dim, RowCount = v.RowCount, IsMatrix = v.IsMatrix,
+                            ArraySize = v.ArraySize, FromBinaryRecord = v.FromBinaryRecord,
+                            FromRecoveredCommonLayout = true,
+                        } : v);
             // Ambiguous local names/ranges are not interpreted as valid data.
             var unique = vars.Where(v => vars.Count(w => w.Name == v.Name) == 1 && !vars.Any(w => !ReferenceEquals(w,v) && Overlap(w,v))).OrderBy(v => v.Offset).ToList();
-            result.Add(new CbufferMetadata { Name = bind.Name, Slot = bind.Slot, Stage = stage, LayoutBytes = bytes, Variables = unique });
+            result.Add(new CbufferMetadata { Name = bind.Name, Slot = bind.Slot, Stage = stage, LayoutBytes = bytes, Variables = unique,
+                StaticStructureArray = rawVars.Count == 0 && vars.Count == 0 && bind.Slot < 14
+                    ? ParseStaticStructureArray(def, bind.Name, bytes) : null });
         }
         return result;
     }
