@@ -885,7 +885,11 @@ public static partial class HlslPrettyPrinter
             yield break;
         }
 
-        string rawRhs = RenderExpression(expr, ctx);
+        string? mergeName = SingleDestName(dest, active, ctx);
+        bool typedMerge = mergeName is not null && ctx.RecoveredMergeLocals.Contains(mergeName);
+        string rawRhs = typedMerge
+            ? RenderNumericBitView(expr, ctx.IntegerLocals[mergeName!], ctx)
+            : RenderExpression(expr, ctx);
 
         // DXBC computes full-lane expressions (the source operand's 4-wide
         // swizzle) regardless of how many components the destination
@@ -923,7 +927,7 @@ public static partial class HlslPrettyPrinter
                 foreach (int c in active)
                     ctx.DeclaredViews[(LocationOf(dest, c), vv)] = (name, active);
 
-            rhs = LocalAssignmentValue(name, rhs, expr, ctx);
+            if (!typedMerge) rhs = LocalAssignmentValue(name, rhs, expr, ctx);
             yield return ctx.Declared.Add(name)
                 ? $"{LocalDeclType(name, active.Count, ctx)} {name} = {rhs};"
                 : $"{name} = {rhs};";
@@ -1306,9 +1310,9 @@ public static partial class HlslPrettyPrinter
     // A `.xxxx` broadcast, not a `float4(x)` constructor, so a scalar bool
     // (a comparison result) stays a bool4 and never hits the single-
     // initializer constructor that HLSL rejects.
-    private static string RenderSwizzle(IRExpression.SwizzleExpression s, PrintContext ctx)
+    private static string RenderSwizzle(IRExpression.SwizzleExpression s, PrintContext ctx, IRValueType? view = null)
     {
-        string inner = RenderExpression(s.Value, ctx);
+        string inner = view is { } target ? RenderNumericBitView(s.Value, target, ctx) : RenderExpression(s.Value, ctx);
         if (ExpressionWidth(s.Value, ctx) <= 1)
             return s.Components.Count <= 1
                 ? $"({inner})"
@@ -1406,6 +1410,7 @@ public static partial class HlslPrettyPrinter
         if (expr is IRExpression.ConstantExpression c &&
             c.Kind != IRExpression.ConstantExpression.ConstantKind.Double && c.RawValues.Length > 0)
             return HlslLiteralFormatter.RenderUIntBits(c);
+        if (HasRawWordSyntax(expr)) return RenderNumericBitView(expr, IRValueType.UInt, ctx);
         if (IntegerExpressionType(expr, ctx) == IRValueType.UInt)
             return RenderExpression(expr, ctx);
         if (IsComparisonish(expr)) return RenderNumericBitView(expr, IRValueType.UInt, ctx);
@@ -1458,6 +1463,16 @@ public static partial class HlslPrettyPrinter
     // it was asking for.
     private static string RenderNumericBitView(IRExpression value, IRValueType target, PrintContext ctx)
     {
+        // Carry the requested domain through raw-word selection and swizzles.
+        // Casting the finished float vector is too late: subnormal bit
+        // patterns may already have been folded away by the HLSL compiler.
+        if (target is IRValueType.Int or IRValueType.UInt)
+        {
+            if (value is IRExpression.SwizzleExpression sw && HasRawWordSyntax(sw.Value))
+                return RenderSwizzle(sw, ctx, target);
+            if (value is IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.SelectWord } select)
+                return RenderSelectWord(select, ctx, target);
+        }
         // Immediates are 32-bit words. Retype directly, with no numerical cast.
         if (value is IRExpression.ConstantExpression c &&
             c.Kind != IRExpression.ConstantExpression.ConstantKind.Double && c.RawValues.Length != 0)

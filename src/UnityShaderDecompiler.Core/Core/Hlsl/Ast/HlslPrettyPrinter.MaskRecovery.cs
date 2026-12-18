@@ -52,11 +52,11 @@ public static partial class HlslPrettyPrinter
     // movc selects raw 32-bit words. Both arms are rendered in a common
     // bit view; integer/float mixtures must not trigger HLSL numeric casts.
     // Use scalar ternaries per lane (also valid in HLSL 2021).
-    private static string RenderSelectWord(IRExpression.IntrinsicExpression e, PrintContext ctx)
+    private static string RenderSelectWord(IRExpression.IntrinsicExpression e, PrintContext ctx, IRValueType? requested = null)
     {
         var predicate = e.Arguments[0];
         var yes = e.Arguments[1]; var no = e.Arguments[2];
-        var resultType = SelectWordIntegerType(e, ctx);
+        var resultType = requested ?? SelectWordIntegerType(e, ctx);
         var view = resultType == IRValueType.Unknown ? IRValueType.Float : resultType;
         string test = RenderPredicate(predicate, ctx);
         string a = RenderNumericBitView(yes, view, ctx);

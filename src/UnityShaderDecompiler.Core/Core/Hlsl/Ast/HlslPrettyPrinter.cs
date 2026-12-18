@@ -787,6 +787,7 @@ public static partial class HlslPrettyPrinter
     {
         public HashSet<string> Declared { get; } = new();
         public Dictionary<string, IRValueType> IntegerLocals { get; } = new();
+        public HashSet<string> RecoveredMergeLocals { get; } = new();
         public Dictionary<(IRStorageLocation Location, int Version), IRValueType> IntegerLanes { get; } = new();
 
         // Cbuffer layout from the ShaderLab metadata (slot -> buffer),

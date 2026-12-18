@@ -154,8 +154,8 @@ public static partial class HlslPrettyPrinter
             }
         }
         Visit(block);
-        // Repeated definitions (phi copies / branch merges) and divergent
-        // destination versions stay on the old path. Iterate only monotone
+        // Recover single definitions first; repeated definitions are handled
+        // by the separate merge analysis below. Iterate only monotone
         // promotions so a move chain can be resolved regardless of ordering.
         var pending = candidates.Where(c => names[c.Name] == 1 && c.Keys.All(k => counts[k] == 1)).ToList();
         for (int round = 0; round < 32 && pending.Count != 0; round++)
@@ -173,5 +173,7 @@ public static partial class HlslPrettyPrinter
             }
             if (!changed) break;
         }
+
+        RecoverIntegerMerges(block, ctx, candidates, counts, names);
     }
 }
