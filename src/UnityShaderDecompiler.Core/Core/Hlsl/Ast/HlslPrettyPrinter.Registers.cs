@@ -31,7 +31,7 @@ public static partial class HlslPrettyPrinter
                 {
                     if (!ctx.Declared.Add(name))
                         continue; // already in scope — don't redeclare
-                    sb.Append(pad).Append(DeclType(comps)).Append(' ').Append(name).Append(";\n");
+                    sb.Append(pad).Append(LocalDeclType(name, comps, ctx)).Append(' ').Append(name).Append(";\n");
                 }
 
                 sb.Append(pad).Append("if (").Append(RenderCondition(iff.Condition, ctx)).Append(")\n");
@@ -68,7 +68,7 @@ public static partial class HlslPrettyPrinter
                 {
                     if (!ctx.Declared.Add(name))
                         continue; // already in scope — don't redeclare
-                    sb.Append(pad).Append(DeclType(comps)).Append(' ').Append(name).Append(";\n");
+                    sb.Append(pad).Append(LocalDeclType(name, comps, ctx)).Append(' ').Append(name).Append(";\n");
                 }
 
                 sb.Append(pad).Append("[loop]\n").Append(pad).Append("while (true)\n").Append(pad).Append("{\n");
@@ -90,7 +90,7 @@ public static partial class HlslPrettyPrinter
                 {
                     if (!ctx.Declared.Add(name))
                         continue;
-                    sb.Append(pad).Append(DeclType(comps)).Append(' ').Append(name).Append(";\n");
+                    sb.Append(pad).Append(LocalDeclType(name, comps, ctx)).Append(' ').Append(name).Append(";\n");
                 }
                 sb.Append(pad).Append("switch (").Append(RenderCondition(sw.Selector, ctx)).Append(")\n").Append(pad).Append("{\n");
                 var switchScope = new HashSet<string>(ctx.Declared);
@@ -431,13 +431,21 @@ public static partial class HlslPrettyPrinter
             string readLetters = declared.Count == 1
                 ? new string('x', active.Count)
                 : string.Concat(active.Select(c => ComponentLetters[declared.IndexOf(c)]));
-            string declaredLetters = string.Concat(declared.Select(c => ComponentLetters[c]));
-            return declaredLetters == readLetters
+            return ComponentLetters[..declared.Count] == readLetters
                 ? firstName
                 : $"{firstName}.{readLetters}";
         }
 
-        return $"float{active.Count}({string.Join(", ", resolved.Select(r => ComponentView(r.Name, r.Active, r.Comp)))})";
+        IRValueType readType = IntegerRegisterType(reg, ctx);
+        string LaneValue(string name, List<int> lanes, int component)
+        {
+            string value = ComponentView(name, lanes, component);
+            // A heterogeneous DXBC register has no single HLSL integer type.
+            // Assemble its raw words rather than numerically converting integers.
+            return readType == IRValueType.Unknown && ctx.IntegerLocals.ContainsKey(name)
+                ? $"asfloat({value})" : value;
+        }
+        return $"{TypeName(readType, active.Count)}({string.Join(", ", resolved.Select(r => LaneValue(r.Name, r.Active, r.Comp)))})";
     }
 
     // Renders one component of a declared name: a scalar declaration
@@ -906,8 +914,9 @@ public static partial class HlslPrettyPrinter
                 foreach (int c in active)
                     ctx.DeclaredViews[(LocationOf(dest, c), vv)] = (name, active);
 
+            rhs = LocalAssignmentValue(name, rhs, expr, ctx);
             yield return ctx.Declared.Add(name)
-                ? $"{DeclType(active.Count)} {name} = {rhs};"
+                ? $"{LocalDeclType(name, active.Count, ctx)} {name} = {rhs};"
                 : $"{name} = {rhs};";
             yield break;
         }
@@ -924,8 +933,9 @@ public static partial class HlslPrettyPrinter
             string scalarName = ScalarIdentifier(dest, c, ctx);
             if (dest.SsaVersion[c] is { } v)
                 ctx.DeclaredViews[(LocationOf(dest, c), v)] = (scalarName, new List<int> { c });
-            string line = $"{scalarName} = {ExtractComponent(expr, c, ctx)};";
-            yield return ctx.Declared.Add(scalarName) ? $"float {line}" : line;
+            string value = LocalAssignmentValue(scalarName, ExtractComponent(expr, c, ctx), expr, ctx);
+            string line = $"{scalarName} = {value};";
+            yield return ctx.Declared.Add(scalarName) ? $"{LocalDeclType(scalarName, 1, ctx)} {line}" : line;
         }
     }
 
@@ -1377,6 +1387,8 @@ public static partial class HlslPrettyPrinter
         if (expr is IRExpression.ConstantExpression c &&
             c.Kind != IRExpression.ConstantExpression.ConstantKind.Double && c.RawValues.Length > 0)
             return HlslLiteralFormatter.RenderUIntBits(c);
+        if (IntegerExpressionType(expr, ctx) == IRValueType.UInt)
+            return RenderExpression(expr, ctx);
         bool abs = expr is IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.Max } max
             && max.Arguments.Count == 2
             && (IsNegationOf(max.Arguments[0], max.Arguments[1], ctx)

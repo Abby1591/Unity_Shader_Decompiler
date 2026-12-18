@@ -770,6 +770,8 @@ public static partial class HlslPrettyPrinter
     private sealed class PrintContext
     {
         public HashSet<string> Declared { get; } = new();
+        public Dictionary<string, IRValueType> IntegerLocals { get; } = new();
+        public Dictionary<(IRStorageLocation Location, int Version), IRValueType> IntegerLanes { get; } = new();
 
         // Cbuffer layout from the ShaderLab metadata (slot -> buffer),
         // used to render RDEF-less cbN[slot] reads as real variable names.
@@ -965,6 +967,8 @@ public static partial class HlslPrettyPrinter
 
         if (fuseTemps)
             HlslFuseTemps.Apply(fn.Statements, MaxFuseNodes);
+
+        RecoverIntegerLocals(fn.Statements, ctx);
 
         // Buffer the body so the Unity macro defines collected during
         // printing (ctx.Macros) can be emitted ahead of the statements that

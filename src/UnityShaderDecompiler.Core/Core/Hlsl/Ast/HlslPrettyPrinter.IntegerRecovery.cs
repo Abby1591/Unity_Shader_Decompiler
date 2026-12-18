@@ -1,0 +1,149 @@
+using UnityShaderDecompiler.Core.Analysis;
+using UnityShaderDecompiler.Core.DXBC.Chunks;
+using UnityShaderDecompiler.Core.DXBC.Instructions;
+using UnityShaderDecompiler.Core.DXBC.IR;
+
+namespace UnityShaderDecompiler.Core.Hlsl.Ast;
+
+public static partial class HlslPrettyPrinter
+{
+    // Conservative SSA type recovery. Only producers with an explicit integer
+    // result and unambiguous copies are promoted. No inference from a generic
+    // Add/Multiply (the old IR loses the original opcode's numeric domain).
+    private static IRValueType IntegerRegisterType(IRRegister reg, PrintContext ctx)
+    {
+        if (reg.Modifier != ShdrParser.OperandModifier.None)
+            return IRValueType.Unknown;
+        var lanes = ActiveComponents(reg);
+        if (lanes.Count == 0) return IRValueType.Unknown;
+        if (reg.RegisterType == RegisterType.Input || reg.RegisterType == RegisterType.Output)
+        {
+            var sig = reg.RegisterType == RegisterType.Input ? ctx.InputElements : ctx.OutputElements;
+            if (!sig.TryGetValue(reg.Index, out var elements)) return IRValueType.Unknown;
+            // A scalar signature read can be broadcast; the signature itself
+            // is authoritative when there is only one matching field.
+            var el = TryCoveringElement(elements, lanes);
+            if (el is null && elements.Count == 1 && elements[0].Mask == 1 && lanes.All(c => c == 0))
+                el = elements[0];
+            return el?.ComponentType switch { 1 => IRValueType.UInt, 2 => IRValueType.Int, _ => IRValueType.Unknown };
+        }
+        if (reg.RegisterType != RegisterType.Temp || reg.RelativeIndices.Any(i => i is not null))
+            return IRValueType.Unknown;
+        IRValueType type = IRValueType.Unknown;
+        foreach (int lane in lanes)
+        {
+            if (reg.SsaVersion[lane] is not int version ||
+                !ctx.IntegerLanes.TryGetValue((LocationOf(reg, lane), version), out var next))
+                return IRValueType.Unknown;
+            if (type != IRValueType.Unknown && type != next) return IRValueType.Unknown;
+            type = next;
+        }
+        return type;
+    }
+
+    private static IRValueType IntegerExpressionType(IRExpression expr, PrintContext ctx) => expr switch
+    {
+        IRExpression.ConstantExpression { Kind: IRExpression.ConstantExpression.ConstantKind.Int } => IRValueType.Int,
+        IRExpression.ConstantExpression { Kind: IRExpression.ConstantExpression.ConstantKind.UInt } => IRValueType.UInt,
+        IRExpression.RegisterExpression r => IntegerRegisterType(r.Register, ctx),
+        IRExpression.BinaryExpression { Operation: IRExpression.BinaryOperation.UnsignedDivide or IRExpression.BinaryOperation.Modulo } => IRValueType.UInt,
+        IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.CastInt or IRExpression.IRIntrinsic.AsInt } => IRValueType.Int,
+        IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.CastUInt or IRExpression.IRIntrinsic.AsUInt } => IRValueType.UInt,
+        IRExpression.SwizzleExpression s => IntegerExpressionType(s.Value, ctx),
+        IRExpression.ConditionalExpression c when IntegerExpressionType(c.TrueExpression, ctx) == IntegerExpressionType(c.FalseExpression, ctx)
+            => IntegerExpressionType(c.TrueExpression, ctx),
+        _ => IRValueType.Unknown,
+    };
+
+    private static string TypeName(IRValueType type, int width)
+    {
+        string scalar = type switch { IRValueType.Int => "int", IRValueType.UInt => "uint", _ => "float" };
+        return width == 1 ? scalar : scalar + width;
+    }
+
+    private static string LocalDeclType(string name, int width, PrintContext ctx)
+        => TypeName(ctx.IntegerLocals.GetValueOrDefault(name), width);
+
+    private static string LocalAssignmentValue(string name, string value, IRExpression source, PrintContext ctx)
+    {
+        var src = IntegerExpressionType(source, ctx);
+        var dst = ctx.IntegerLocals.GetValueOrDefault(name);
+        if (src == dst || src == IRValueType.Unknown) return value;
+        // If a merge cannot safely be promoted, preserve the original word
+        // in the legacy float-backed register, not its numeric conversion.
+        return dst switch
+        {
+            IRValueType.Int => $"asint({value})",
+            IRValueType.UInt => $"asuint({value})",
+            _ => $"asfloat({value})",
+        };
+    }
+
+    private sealed record IntegerWrite(IRRegister Destination, IRExpression Value, string Name,
+        List<(IRStorageLocation Location, int Version)> Keys);
+
+    private static void RecoverIntegerLocals(HlslBlockStatement block, PrintContext ctx)
+    {
+        var candidates = new List<IntegerWrite>();
+        var counts = new Dictionary<(IRStorageLocation Location, int Version), int>();
+        var names = new Dictionary<string, int>();
+        void Add(IRRegister dest, IRExpression expr)
+        {
+            if (dest.RegisterType != RegisterType.Temp || dest.RelativeIndices.Any(i => i is not null)) return;
+            var active = MaskIndices(dest.Mask);
+            if (active.Count == 0) active.Add(0);
+            foreach (int c in active)
+                if (dest.SsaVersion[c] is int v)
+                {
+                    var key = (LocationOf(dest, c), v);
+                    counts[key] = counts.GetValueOrDefault(key) + 1;
+                }
+            // Count all writes, even those with missing SSA versions. A
+            // second write with the same emitted name prevents promotion.
+            foreach (var (name, _) in DestinationDeclNames(dest, ctx))
+                names[name] = names.GetValueOrDefault(name) + 1;
+            if (active.Any(c => dest.SsaVersion[c] is null)) return;
+            if (SingleDestName(dest, active, ctx) is not string single) return;
+            candidates.Add(new(dest, expr, single,
+                active.Select(c => (LocationOf(dest, c), dest.SsaVersion[c]!.Value)).ToList()));
+        }
+        void Visit(HlslBlockStatement b)
+        {
+            foreach (var node in b.Statements)
+            {
+                switch (node)
+                {
+                    case HlslAssignmentStatement a: Add(a.Destination, a.Expression); break;
+                    case HlslMultiAssignmentStatement m:
+                        foreach (var pair in m.Destinations.Zip(m.Expressions))
+                            if (pair.First is { } d) Add(d, pair.Second);
+                        break;
+                    case HlslIfStatement i:
+                        Visit(i.Then); if (i.Else is not null) Visit(i.Else); break;
+                    case HlslLoopStatement l: Visit(l.Body); break;
+                    case HlslSwitchStatement s: foreach (var c in s.Cases) Visit(c.Body); break;
+                }
+            }
+        }
+        Visit(block);
+        // Repeated definitions (phi copies / branch merges) and divergent
+        // destination versions stay on the old path. Iterate only monotone
+        // promotions so a move chain can be resolved regardless of ordering.
+        var pending = candidates.Where(c => names[c.Name] == 1 && c.Keys.All(k => counts[k] == 1)).ToList();
+        for (int round = 0; round < 32 && pending.Count != 0; round++)
+        {
+            bool changed = false;
+            for (int i = 0; i < pending.Count;)
+            {
+                var c = pending[i];
+                var type = IntegerExpressionType(c.Value, ctx);
+                if (type == IRValueType.Unknown) { i++; continue; }
+                ctx.IntegerLocals[c.Name] = type;
+                foreach (var key in c.Keys) ctx.IntegerLanes[key] = type;
+                pending.RemoveAt(i);
+                changed = true;
+            }
+            if (!changed) break;
+        }
+    }
+}
