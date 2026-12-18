@@ -49,6 +49,11 @@ public static partial class HlslPrettyPrinter
         IRExpression.TextureOperationExpression { Operation: IRExpression.TextureOperation.LoadStructured } load
             => StructuredLoadIntegerType(load, ctx),
         IRExpression.BinaryExpression { Operation: IRExpression.BinaryOperation.UnsignedDivide or IRExpression.BinaryOperation.Modulo } => IRValueType.UInt,
+        IRExpression.BinaryExpression b when IsBitwise(b.Operation) =>
+            b.Operation == IRExpression.BinaryOperation.SignedRightShift ? IRValueType.Int : IRValueType.UInt,
+        IRExpression.UnaryExpression { Operation: IRExpression.UnaryExpression.UnaryOperation.BitwiseNot } => IRValueType.UInt,
+        IRExpression.IntrinsicExpression i when IsWordMask(i.Intrinsic) => IRValueType.UInt,
+        IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.SelectWord } select => SelectWordIntegerType(select, ctx),
         IRExpression.IntrinsicExpression i when IsRecoveryIntegerIntrinsic(i.Intrinsic) => i.Type,
         IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.CastInt or IRExpression.IRIntrinsic.AsInt } => IRValueType.Int,
         IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.CastUInt or IRExpression.IRIntrinsic.AsUInt } => IRValueType.UInt,

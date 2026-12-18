@@ -15,7 +15,7 @@ public partial class IRBuilder
         program.Statements.Add(
             new IRStatement.IRIf
             {
-                Condition = BuildBoolExpression(instruction.Operands[0])
+                Condition = BuildBoolExpression(instruction.Operands[0], instruction.TestBoolean == InstructionTestBoolean.Zero)
             });
     }
 
@@ -89,7 +89,7 @@ public partial class IRBuilder
         program.Statements.Add(
             new IRStatement.IRBreak
             {
-                Condition = BuildBoolExpression(instruction.Operands[0])
+                Condition = BuildBoolExpression(instruction.Operands[0], instruction.TestBoolean == InstructionTestBoolean.Zero)
             });
     }
 
@@ -103,7 +103,7 @@ public partial class IRBuilder
         program.Statements.Add(
             new IRStatement.IRContinue
             {
-                Condition = BuildBoolExpression(instruction.Operands[0])
+                Condition = BuildBoolExpression(instruction.Operands[0], instruction.TestBoolean == InstructionTestBoolean.Zero)
             });
     }
 
@@ -121,7 +121,7 @@ public partial class IRBuilder
         program.Statements.Add(
             new IRStatement.IRReturn
             {
-                Condition = BuildBoolExpression(instruction.Operands[0])
+                Condition = BuildBoolExpression(instruction.Operands[0], instruction.TestBoolean == InstructionTestBoolean.Zero)
             });
     }
 
@@ -158,9 +158,9 @@ public partial class IRBuilder
         EmitMulti(
             program,
             BuildRegister(instruction.Operands[0]),
-            new IRExpression.ConditionalExpression { Condition = condition, TrueExpression = src0, FalseExpression = src1 },
+            IntegerNode(IRExpression.IRIntrinsic.SelectWord, condition, src0, src1),
             BuildRegister(instruction.Operands[1]),
-            new IRExpression.ConditionalExpression { Condition = condition, TrueExpression = src1, FalseExpression = src0 });
+            IntegerNode(IRExpression.IRIntrinsic.SelectWord, condition, src1, src0));
     }
 
     // ============================================================
@@ -245,7 +245,7 @@ public partial class IRBuilder
         program.Statements.Add(
             new IRStatement.IRDiscard
             {
-                Condition = BuildBoolExpression(instruction.Operands[0])
+                Condition = BuildBoolExpression(instruction.Operands[0], instruction.TestBoolean == InstructionTestBoolean.Zero)
             });
     }
 

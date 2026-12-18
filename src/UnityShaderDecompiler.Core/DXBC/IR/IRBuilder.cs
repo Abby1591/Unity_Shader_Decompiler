@@ -555,30 +555,14 @@ public partial class IRBuilder
         };
     }
     
-    private IRExpression BuildBoolExpression(Operand operand)
+    private IRExpression BuildBoolExpression(Operand operand, bool testZero = false)
     {
-        IRExpression expression = BuildExpression(operand);
-
-        if (expression.Type == IRValueType.Bool)
-            return expression;
-
-        return new IRExpression.BinaryExpression
-        {
-            Operation = IRExpression.BinaryOperation.NotEqual,
-            Left = expression,
-            Right = new IRExpression.ConstantExpression
-            {
-                Kind = expression.Type switch
-                {
-                    IRValueType.Int => IRExpression.ConstantExpression.ConstantKind.Int,
-                    IRValueType.UInt => IRExpression.ConstantExpression.ConstantKind.UInt,
-                    _ => IRExpression.ConstantExpression.ConstantKind.Float
-                },
-                RawValues = new uint[] { 0 }
-            }
-        };
+        // DXBC flow tests and movc examine the word, not its float value.
+        // In particular, negative zero (0x80000000) is a nonzero word.
+        return IntegerNode(testZero ? IRExpression.IRIntrinsic.TestWordZero
+            : IRExpression.IRIntrinsic.TestWordNonZero, BuildUIntExpression(operand));
     }
-    
+
         private void BuildUnaryIntrinsic(IRProgram program, Instruction instruction, IRExpression.IRIntrinsic intrinsic)
         {
             BuildUnaryIntrinsic(program, instruction, intrinsic, BuildExpression);
@@ -731,19 +715,30 @@ public partial class IRBuilder
             IRExpression right = buildOperand(instruction.Operands[swap ? 1 : 2]);
             Func<Operand, IRExpression> signedBuilder = BuildIntExpression;
             Func<Operand, IRExpression> unsignedBuilder = BuildUIntExpression;
-            if (buildOperand == signedBuilder || buildOperand == unsignedBuilder)
+            Func<Operand, IRExpression> doubleBuilder = BuildDoubleExpression;
+            // Double comparisons keep the legacy path for now: their lane
+            // packing differs from 32-bit comparisons.
+            if (buildOperand == doubleBuilder)
             {
-                var view = buildOperand == signedBuilder ? IRExpression.IRIntrinsic.AsInt : IRExpression.IRIntrinsic.AsUInt;
-                if (left is not IRExpression.ConstantExpression) left = IntegerNode(view, left);
-                if (right is not IRExpression.ConstantExpression) right = IntegerNode(view, right);
+                Emit(program, instruction, new IRExpression.BinaryExpression
+                { Operation = operation, Left = left, Right = right });
+                return;
             }
-
-            Emit(program, instruction, new IRExpression.BinaryExpression
+            var mask = (buildOperand == signedBuilder, buildOperand == unsignedBuilder, operation) switch
             {
-                Operation = operation,
-                Left = left,
-                Right = right
-            });
+                (false, false, IRExpression.BinaryOperation.Equal) => IRExpression.IRIntrinsic.FloatEqualMask,
+                (false, false, IRExpression.BinaryOperation.NotEqual) => IRExpression.IRIntrinsic.FloatNotEqualMask,
+                (false, false, IRExpression.BinaryOperation.GreaterEqual) => IRExpression.IRIntrinsic.FloatGreaterEqualMask,
+                (false, false, IRExpression.BinaryOperation.LessThan) => IRExpression.IRIntrinsic.FloatLessThanMask,
+                (true, false, IRExpression.BinaryOperation.Equal) => IRExpression.IRIntrinsic.SignedEqualMask,
+                (true, false, IRExpression.BinaryOperation.NotEqual) => IRExpression.IRIntrinsic.SignedNotEqualMask,
+                (true, false, IRExpression.BinaryOperation.GreaterEqual) => IRExpression.IRIntrinsic.SignedGreaterEqualMask,
+                (true, false, IRExpression.BinaryOperation.LessThan) => IRExpression.IRIntrinsic.SignedLessThanMask,
+                (false, true, IRExpression.BinaryOperation.GreaterEqual) => IRExpression.IRIntrinsic.UnsignedGreaterEqualMask,
+                (false, true, IRExpression.BinaryOperation.LessThan) => IRExpression.IRIntrinsic.UnsignedLessThanMask,
+                _ => throw new InvalidOperationException("Unsupported comparison mask opcode"),
+            };
+            Emit(program, instruction, IntegerNode(mask, left, right));
         }
 
         // Backs ftoi/ftou/itof/utof and any other single-argument type cast.

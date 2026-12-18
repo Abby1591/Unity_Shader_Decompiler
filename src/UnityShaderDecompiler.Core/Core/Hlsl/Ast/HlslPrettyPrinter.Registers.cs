@@ -92,7 +92,7 @@ public static partial class HlslPrettyPrinter
                         continue;
                     sb.Append(pad).Append(LocalDeclType(name, comps, ctx)).Append(' ').Append(name).Append(";\n");
                 }
-                sb.Append(pad).Append("switch (").Append(RenderCondition(sw.Selector, ctx)).Append(")\n").Append(pad).Append("{\n");
+                sb.Append(pad).Append("switch (").Append(RenderNumericBitView(sw.Selector, IRValueType.Int, ctx)).Append(")\n").Append(pad).Append("{\n");
                 var switchScope = new HashSet<string>(ctx.Declared);
                 foreach (HlslSwitchCase c in sw.Cases)
                 {
@@ -979,8 +979,11 @@ public static partial class HlslPrettyPrinter
             };
             return ResolveComponent(r, source, ctx);
         }
-        // A scalar structured load can broadcast into any destination lane.
-        if (inner is IRExpression.TextureOperationExpression { Operation: IRExpression.TextureOperation.LoadStructured }
+        // Scalar word operations and structured loads broadcast into any
+        // destination lane. Never select .y/.z/.w from a scalar result.
+        if ((inner is IRExpression.TextureOperationExpression { Operation: IRExpression.TextureOperation.LoadStructured }
+             || inner is IRExpression.IntrinsicExpression intrinsic && (IsWordMask(intrinsic.Intrinsic)
+                 || intrinsic.Intrinsic == IRExpression.IRIntrinsic.SelectWord))
             && ExpressionWidth(inner, ctx) == 1)
             return RenderExpression(inner, ctx);
         return $"({RenderExpression(expr, ctx)}).{ComponentLetters[component]}";
@@ -1062,8 +1065,8 @@ public static partial class HlslPrettyPrinter
     // a suffix), so treat an unsuffixed non-temp read as 4 here.
     private static string RenderCondition(IRExpression expr, PrintContext ctx)
     {
-        string text = RenderExpression(expr, ctx);
-        return ConditionWidth(expr, ctx) > 1 ? $"({text}).x" : text;
+        string text = RenderPredicate(expr, ctx);
+        return ExpressionWidth(expr, ctx) > 1 ? $"({text}).x" : text;
     }
 
     private static int ConditionWidth(IRExpression expr, PrintContext ctx) => expr switch
@@ -1260,7 +1263,7 @@ public static partial class HlslPrettyPrinter
             $"({IntBits(b.Left, ctx)} {BinaryOpText(b.Operation)} {IntBits(b.Right, ctx)})",
         IRExpression.BinaryExpression b => $"({RenderExpression(b.Left, ctx)} {BinaryOpText(b.Operation)} {RenderExpression(b.Right, ctx)})",
         IRExpression.UnaryExpression u => RenderUnary(u, ctx),
-        IRExpression.ConditionalExpression c => $"({RenderExpression(c.Condition, ctx)} ? {RenderExpression(c.TrueExpression, ctx)} : {RenderExpression(c.FalseExpression, ctx)})",
+        IRExpression.ConditionalExpression c => $"({RenderPredicate(c.Condition, ctx)} ? {RenderExpression(c.TrueExpression, ctx)} : {RenderExpression(c.FalseExpression, ctx)})",
         IRExpression.DotProductExpression d => $"dot({RenderExpression(d.Left, ctx)}, {RenderExpression(d.Right, ctx)})",
         IRExpression.SwizzleExpression s => RenderSwizzle(s, ctx),
         IRExpression.RegisterExpression r => RenderRegisterRead(r.Register, ctx),
@@ -1344,7 +1347,7 @@ public static partial class HlslPrettyPrinter
         IRExpression.UnaryExpression.UnaryOperation.Negate => $"-{RenderExpression(u.Operand, ctx)}",
         IRExpression.UnaryExpression.UnaryOperation.LogicalNot => $"!{RenderExpression(u.Operand, ctx)}",
         // DXBC bit ops reinterpret the register bits; HLSL rejects ~ on float.
-        IRExpression.UnaryExpression.UnaryOperation.BitwiseNot => $"~asuint({RenderExpression(u.Operand, ctx)})",
+        IRExpression.UnaryExpression.UnaryOperation.BitwiseNot => $"(~{RenderNumericBitView(u.Operand, IRValueType.UInt, ctx)})",
         IRExpression.UnaryExpression.UnaryOperation.Absolute => $"abs({RenderExpression(u.Operand, ctx)})",
         _ => RenderExpression(u.Operand, ctx),
     };
@@ -1375,20 +1378,20 @@ public static partial class HlslPrettyPrinter
             or IRExpression.BinaryOperation.LessThan
             or IRExpression.BinaryOperation.LessEqual,
         IRExpression.UnaryExpression u => u.Operation == IRExpression.UnaryExpression.UnaryOperation.LogicalNot,
+        IRExpression.IntrinsicExpression i => i.Intrinsic is IRExpression.IRIntrinsic.TestWordZero or IRExpression.IRIntrinsic.TestWordNonZero,
         IRExpression.SwizzleExpression s => IsComparisonish(s.Value),
         _ => false,
     };
 
     private static string RenderBitwise(IRExpression.BinaryExpression b, PrintContext ctx)
     {
-        string Op(IRExpression side)
-        {
-            string s = RenderExpression(side, ctx);
-            // A literal is already an integer; asint has no int overload.
-            if (side is IRExpression.ConstantExpression) return s;
-            return IsComparisonish(side) ? $"(float)({s})" : s;
-        }
-        return $"asfloat(asint({Op(b.Left)}) {BinaryOpText(b.Operation)} asint({Op(b.Right)}))";
+        bool signed = b.Operation == IRExpression.BinaryOperation.SignedRightShift;
+        string left = RenderNumericBitView(b.Left, signed ? IRValueType.Int : IRValueType.UInt, ctx);
+        string right = RenderNumericBitView(b.Right, IRValueType.UInt, ctx);
+        if (b.Operation is IRExpression.BinaryOperation.LeftShift or IRExpression.BinaryOperation.SignedRightShift
+            or IRExpression.BinaryOperation.UnsignedRightShift)
+            right = $"({right} & 31u)";
+        return $"({left} {BinaryOpText(b.Operation)} {right})";
     }
 
     // Reinterprets an operand as the uint bits the integer opcode sees.
@@ -1405,6 +1408,7 @@ public static partial class HlslPrettyPrinter
             return HlslLiteralFormatter.RenderUIntBits(c);
         if (IntegerExpressionType(expr, ctx) == IRValueType.UInt)
             return RenderExpression(expr, ctx);
+        if (IsComparisonish(expr)) return RenderNumericBitView(expr, IRValueType.UInt, ctx);
         bool abs = expr is IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.Max } max
             && max.Arguments.Count == 2
             && (IsNegationOf(max.Arguments[0], max.Arguments[1], ctx)
@@ -1467,8 +1471,9 @@ public static partial class HlslPrettyPrinter
             return HlslLiteralFormatter.Render(new IRExpression.ConstantExpression { Kind = kind, RawValues = c.RawValues });
         }
         string text = RenderExpression(value, ctx);
-        // If a comparison was inlined directly, DXBC true is all one bits,
-        // not 1.0f. This only handles the expression, not stored bool masks.
+        // Legacy/synthesized predicate expressions still need conversion to
+        // a raw mask when consumed as a register word. WordMask intrinsics
+        // already produce uint masks and do not enter this path.
         if (IsComparisonish(value))
         {
             string mask = $"(-({TypeName(IRValueType.Int, ExpressionWidth(value, ctx))})({text}))";
@@ -1514,6 +1519,10 @@ public static partial class HlslPrettyPrinter
             int width = ExpressionWidth(expr.Arguments[0], ctx);
             return width > 1 ? $"({type}{width})({argument})" : $"({type})({argument})";
         }
+        if (IsWordMask(expr.Intrinsic)) return RenderWordMask(expr, ctx);
+        if (expr.Intrinsic is IRExpression.IRIntrinsic.TestWordZero or IRExpression.IRIntrinsic.TestWordNonZero)
+            return RenderWordTest(expr, ctx);
+        if (expr.Intrinsic == IRExpression.IRIntrinsic.SelectWord) return RenderSelectWord(expr, ctx);
         switch (expr.Intrinsic)
         {
             case IRExpression.IRIntrinsic.IAddBits: return $"({Signed(0)} + {Signed(1)})";

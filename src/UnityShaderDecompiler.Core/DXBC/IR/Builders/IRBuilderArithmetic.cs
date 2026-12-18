@@ -13,13 +13,9 @@ public partial class IRBuilder
 
     private void BuildMovC(IRProgram program, Instruction instruction)
     {
-        IRExpression expression =
-            new IRExpression.ConditionalExpression
-            {
-                Condition = BuildBoolExpression(instruction.Operands[1]),
-                TrueExpression = BuildExpression(instruction.Operands[2]),
-                FalseExpression = BuildExpression(instruction.Operands[3])
-            };
+        IRExpression expression = IntegerNode(IRExpression.IRIntrinsic.SelectWord,
+            BuildBoolExpression(instruction.Operands[1]),
+            BuildExpression(instruction.Operands[2]), BuildExpression(instruction.Operands[3]));
 
         Emit(program, instruction, expression);
     }

@@ -147,6 +147,9 @@ public abstract class IRExpression
                 BinaryOperation.LessEqual => IRValueType.Bool,
                 BinaryOperation.LogicalAnd => IRValueType.Bool,
                 BinaryOperation.LogicalOr => IRValueType.Bool,
+                BinaryOperation.BitwiseAnd or BinaryOperation.BitwiseOr or BinaryOperation.BitwiseXor
+                    or BinaryOperation.LeftShift or BinaryOperation.UnsignedRightShift => IRValueType.UInt,
+                BinaryOperation.SignedRightShift => IRValueType.Int,
                 _ => Left.Type == Right.Type ? Left.Type : IRValueType.Unknown,
             };
 
@@ -196,9 +199,12 @@ public abstract class IRExpression
         public IRExpression Operand { get; init; } = null!;
 
         public override IRValueType Type =>
-            Operation == UnaryOperation.LogicalNot
-                ? IRValueType.Bool
-                : Operand.Type;
+            Operation switch
+            {
+                UnaryOperation.LogicalNot => IRValueType.Bool,
+                UnaryOperation.BitwiseNot => IRValueType.UInt,
+                _ => Operand.Type,
+            };
 
         public override string ToString()
         {
@@ -320,6 +326,21 @@ public abstract class IRExpression
         UnsignedToFloat,
         FloatToSigned,
         FloatToUnsigned,
+
+        // Recovery 02D.2: DXBC word masks are not HLSL bool values.
+        FloatEqualMask,
+        FloatNotEqualMask,
+        FloatGreaterEqualMask,
+        FloatLessThanMask,
+        SignedEqualMask,
+        SignedNotEqualMask,
+        SignedGreaterEqualMask,
+        SignedLessThanMask,
+        UnsignedGreaterEqualMask,
+        UnsignedLessThanMask,
+        TestWordNonZero,
+        TestWordZero,
+        SelectWord,
     }
 
     public sealed class IntrinsicExpression : IRExpression
@@ -341,6 +362,9 @@ public abstract class IRExpression
                 IRIntrinsic.IAddBits or IRIntrinsic.ISubBits or IRIntrinsic.IMulBits or IRIntrinsic.IMadBits or IRIntrinsic.IMinBits or IRIntrinsic.IMaxBits or IRIntrinsic.INegBits or IRIntrinsic.FloatToSigned => IRValueType.Int,
                 IRIntrinsic.UMulBits or IRIntrinsic.UMadBits or IRIntrinsic.UMinBits or IRIntrinsic.UMaxBits or IRIntrinsic.FloatToUnsigned => IRValueType.UInt,
                 IRIntrinsic.SignedToFloat or IRIntrinsic.UnsignedToFloat => IRValueType.Float,
+                IRIntrinsic.FloatEqualMask or IRIntrinsic.FloatNotEqualMask or IRIntrinsic.FloatGreaterEqualMask or IRIntrinsic.FloatLessThanMask or IRIntrinsic.SignedEqualMask or IRIntrinsic.SignedNotEqualMask or IRIntrinsic.SignedGreaterEqualMask or IRIntrinsic.SignedLessThanMask or IRIntrinsic.UnsignedGreaterEqualMask or IRIntrinsic.UnsignedLessThanMask => IRValueType.UInt,
+                IRIntrinsic.TestWordNonZero or IRIntrinsic.TestWordZero => IRValueType.Bool,
+                IRIntrinsic.SelectWord => IRValueType.Unknown,
                 IRIntrinsic.AsInt => IRValueType.Int,
                 IRIntrinsic.AsUInt => IRValueType.UInt,
                 IRIntrinsic.AsFloat => IRValueType.Float,
