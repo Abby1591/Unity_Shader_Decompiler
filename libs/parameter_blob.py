@@ -77,7 +77,7 @@ def parse_parameter_record(data):
                                    arraySize=array_size, stride=stride,
                                    variables=[read_variable(r) for _ in range(r.count())]))
         buffers.append(dict(name=name, size=size, variables=variables, structures=structures))
-    textures, bindings = [], []
+    textures, bindings, resource_buffers = [], [], []
     for _ in range(r.count()):
         name = r.name()
         kind, slot, extra = r.ints(3)
@@ -88,11 +88,21 @@ def parse_parameter_record(data):
             textures.append(dict(name=name, slot=slot, samplerSlot=extra, dimension=dimension))
         elif kind == 1:
             bindings.append(dict(name=name, slot=slot, extra=extra))
+        elif kind == 2:
+            if extra != 1 or not valid_name(name):
+                raise ParameterFormatError('unsupported resource buffer binding')
+            resource_buffers.append(dict(name=name, slot=slot))
         else:
             raise ParameterFormatError(f'unsupported resource kind {kind}')
     if r.pos != len(data):
         raise ParameterFormatError(f'unparsed record tail ({len(data)-r.pos} bytes)')
-    return dict(textures=textures, constantBuffers=buffers, constantBufferBindings=bindings)
+    slots = [x['slot'] for x in textures + resource_buffers]
+    if len(slots) != len(set(slots)) and resource_buffers:
+        raise ParameterFormatError('conflicting SRV slots')
+    result = dict(textures=textures, constantBuffers=buffers, constantBufferBindings=bindings)
+    if resource_buffers:
+        result['resourceBuffers'] = resource_buffers
+    return result
 
 
 def blob_entry(blob, index):
@@ -202,9 +212,15 @@ def attach_parameter_metadata(raw, metadata, blob):
                         local = records.get(pid, {}) if type(pid) is int else {}
                         bindings = {t['slot']: t for t in common}
                         bindings.update({t['slot']: t for t in local.get('textures',[]) if valid_name(t['name'])})
+                        local_buffers = {b['slot']: b for b in local.get('resourceBuffers', [])}
+                        # Per-program SRV bindings override common bindings in the same slot.
+                        for slot in local_buffers:
+                            bindings.pop(slot, None)
+                        merged_buffers = {b['slot']: b for b in common_buffers if b['slot'] not in bindings}
+                        merged_buffers.update(local_buffers)
                         entry = dict(parameterIndex=pid if type(pid) is int and pid in records else None,
                                      textures=list(bindings.values()),
-                                     buffers=[b for b in common_buffers if b['slot'] not in bindings])
+                                     buffers=list(merged_buffers.values()))
                         key = str(i)
                         if key in stage_map and stage_map[key] != entry:
                             # Ambiguous program binding: omit rather than choose arbitrarily.
