@@ -92,6 +92,8 @@ public class DxbcFile
 
         long dataStart = reader.BaseStream.Position;
         chunk.Data = reader.ReadBytes((int)chunk.Size);
+        if ((uint)chunk.Data.Length != chunk.Size)
+            throw new InvalidDataException($"Chunk {chunk.Name} is truncated.");
         Chunks.Add(chunk);
 
         if (chunk.Name == FourCC.ISGN)

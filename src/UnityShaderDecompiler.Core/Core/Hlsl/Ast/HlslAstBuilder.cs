@@ -399,9 +399,9 @@ public static class HlslAstBuilder
         return s;
     }
 
-    // dcl_inputprimitive/dcl_maxout are the only geometry metadata that
-    // survives Unity's stripped blobs (the SFI0 chunk is gone), so they come
-    // from the declaration stream. dcl_outputtopology is opcode 92.
+    // Geometry metadata comes from the declaration stream. SFI0 contains
+    // feature flags only; it cannot supply these values.
+    // dcl_outputtopology is opcode 92.
     private static void ApplyGeometryInfo(HlslFunctionNode function, List<IRDeclaration> declarations)
     {
         uint primitive = declarations.OfType<IRDeclaration.IRInputPrimitiveDeclaration>()

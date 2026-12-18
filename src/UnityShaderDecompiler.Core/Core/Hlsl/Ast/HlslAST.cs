@@ -344,8 +344,8 @@ public sealed class HlslFunctionNode
     public Dictionary<uint, HlslPatchConstantField> PatchConstantFields { get; } = new();
 
     // Geometry stage entry-point metadata, recovered from the declaration
-    // stream (dcl_inputprimitive / dcl_maxout / dcl_outputtopology). The
-    // SFI0 chunk that also carries these is stripped from shipped blobs.
+    // stream (dcl_inputprimitive / dcl_maxout / dcl_outputtopology).
+    // SFI0 only holds feature flags, not these geometry declarations.
     public string? GeometryInputPrimitive { get; set; }   // point/line/triangle/lineadj/triangleadj
     public int GeometryInputVertexCount { get; set; }
     public int GeometryMaxOutputVertices { get; set; }
