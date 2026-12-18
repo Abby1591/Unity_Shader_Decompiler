@@ -6,6 +6,15 @@ reconstructs reflection metadata from shader blobs produced by
 payload of the `compileSnippet` / `computeData` IPC responses, and optionally
 raw wire frames.
 
+> **Implementation supplement:** this document retains the Unity 2022.3
+> compiler/IPC evidence and its original scope (states A/B below). The
+> repository also contains separately derived recovery support for Unity
+> 2021.3 serialized exports/player data. See
+> [Unity 2021 recovery extensions](unity-2021-recovery.md) for the observed
+> segmented program table, parameter-record format and implementation
+> safeguards. These additions do not change the confidence ratings of the
+> original compiler-internal findings.
+
 All facts are labeled with one of exactly four confidence states:
 
 | Label | Definition |
@@ -208,6 +217,13 @@ flags = 7 (PROVEN: non-compute flags = `(local_res10 ^ 1) + 6`, with
 compute bypass (PROVEN): the strip is skipped when `(param_2[7] & 0x1004) !=
 0`. The parser must still be capable of parsing RDEF when present (non-stripped
 captures, bypass case, or `+0x90` forensic data).
+
+**Implementation note (SFI0):** the current DXBC reader consumes an
+eight-byte little-endian feature mask, not a statistics array. Unknown bits
+are retained. Temp counts and thread-group dimensions are read from shader
+declarations, not inferred from SFI0. This representation is covered by
+repository parser tests; it does not establish which chunks survive stripping
+in any particular compiler capture.
 
 The RDEF layout itself is the standard `D3D11_SHADER_DESC` + constant-buffer
 tables + `D3D11_SHADER_INPUT_BIND_DESC` records from `d3d11shader.h` /
@@ -590,8 +606,8 @@ Losses are classified into explicit categories:
 - **F. Demonstrably present in final player**: NONE (no player-side evidence;
   all UNKNOWN).
 - **G. Recoverable indirectly from surviving DXBC**: ISGN/OSGN/PCON
-  signatures and STAT/SFI0 statistics, but ONLY if those chunks survive the
-  strip — currently UNKNOWN; bytecode (SHDR/SHEX) is always recoverable when
+  signatures, STAT statistics and SFI0 feature flags, but ONLY if those
+  chunks survive the strip — currently UNKNOWN; bytecode (SHDR/SHEX) is always recoverable when
   present.
 
 **The single most important loss**: on the non-compute path, everything beyond
