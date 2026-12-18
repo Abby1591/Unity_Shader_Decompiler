@@ -221,6 +221,10 @@ public sealed class HlslPassNode
     // body covers every keyword state.
     public List<HlslPassVariant> Variants { get; } = new();
 
+    // Independent resource/declaration scope per exact matched pair (03C).
+    public List<HlslExactVariantCase> ExactVariantCases { get; } = new();
+    public int? ExactVariantProbe { get; set; }
+
     // Lowest Unity shader target that compiles the attached bytecode. The
     // original #pragma target is not serialized, so this is inferred from the
     // shader models of the programs themselves.
@@ -239,6 +243,19 @@ public sealed class HlslPassNode
     // ShaderLab serialization. Empty when the pass has no own programs (a
     // UsePass reference, or a GrabPass shell).
     public Dictionary<string, List<int>> ProgramIndices { get; } = new();
+    public Dictionary<(string Stage, int Index), List<TextureBindingMetadata>> ProgramTextureBindings { get; } = new();
+    public Dictionary<(string Stage, int Index), List<TextureBindingMetadata>> ProgramBufferBindings { get; } = new();
+    public Dictionary<(string Stage, int Index), List<CbufferMetadata>> ProgramConstantBuffers { get; } = new();
+    public bool UsesRecoveredCbuffers => ProgramConstantBuffers.Count > 0;
+    public Dictionary<HlslFunctionNode, Dictionary<(int Slot, string Stage), CbufferMetadata>> FunctionCbuffers { get; } = new();
+    public Dictionary<(int Slot, string Stage), CbufferMetadata> CbuffersFor(HlslFunctionNode function) =>
+        FunctionCbuffers.TryGetValue(function, out var local) ? local : Cbuffers;
+
+    // Register slots are local to a program. Keep stage/variant lookups apart
+    // from the pass-wide union of resource declarations.
+    public Dictionary<HlslFunctionNode, List<HlslResourceNode>> FunctionResources { get; } = new();
+    public List<HlslResourceNode> ResourcesFor(HlslFunctionNode function) =>
+        FunctionResources.TryGetValue(function, out var local) ? local : Resources;
 
     public IEnumerable<HlslFunctionNode> Functions()
     {
@@ -252,6 +269,12 @@ public sealed class HlslPassNode
                 yield return f;
         }
     }
+}
+
+public sealed record HlslExactVariantCase(int Ordinal, string Guard, string[] Keywords,
+    int VertexIndex, int FragmentIndex, HlslPassNode Body)
+{
+    public bool IsProjected { get; init; }
 }
 
 // A compiled keyword permutation of a pass, beyond the base body. Keywords
@@ -296,6 +319,8 @@ public sealed class HlslFunctionNode
 
     public HlslShaderStage Stage { get; init; }
 
+    public uint[]? ImmediateConstantWords { get; init; }
+
     public HlslStructNode? InputStruct { get; set; }
     public HlslStructNode? OutputStruct { get; set; }
 
@@ -332,8 +357,8 @@ public sealed class HlslFunctionNode
     public Dictionary<uint, HlslPatchConstantField> PatchConstantFields { get; } = new();
 
     // Geometry stage entry-point metadata, recovered from the declaration
-    // stream (dcl_inputprimitive / dcl_maxout / dcl_outputtopology). The
-    // SFI0 chunk that also carries these is stripped from shipped blobs.
+    // stream (dcl_inputprimitive / dcl_maxout / dcl_outputtopology).
+    // SFI0 only holds feature flags, not these geometry declarations.
     public string? GeometryInputPrimitive { get; set; }   // point/line/triangle/lineadj/triangleadj
     public int GeometryInputVertexCount { get; set; }
     public int GeometryMaxOutputVertices { get; set; }
@@ -382,6 +407,8 @@ public sealed class HlslCBufferVariable
     public string TypeName { get; init; } = "float4"; // reconstructed from RDEF's TypeClass/TypeKind/dims
     public uint Offset { get; init; }
     public uint Size { get; init; }
+    internal CbufferStructureArray? StructureArray { get; init; }
+    internal bool PhysicalMatrixColumns { get; init; }
 
     // When non-null, this variable is a synthesized float4 array (an RDEF-less
     // cbuffer fallback: one element per accessed 16-byte slot, so the cbN[slot]
@@ -394,6 +421,11 @@ public sealed class HlslResourceNode
     public string Name { get; set; } = "";
     public HlslResourceKind Kind { get; init; }
     public uint Slot { get; init; }
+    public bool RecoveryAutoBind { get; set; }
+    public bool RecoveryFallback { get; set; }
+    public uint? UavStructureStride { get; init; }
+    public bool UavGloballyCoherent { get; init; }
+    public string? UavRecoveryDiagnostic { get; init; }
 
     // e.g. "Texture2D", "TextureCube", "SamplerState" — filled in where
     // IRDeclaration carries enough info (ResourceDimension); left null

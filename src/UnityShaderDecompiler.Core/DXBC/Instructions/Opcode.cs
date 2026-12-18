@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 namespace UnityShaderDecompiler.Core.DXBC.Instructions;
 
 public enum Opcode
@@ -293,4 +294,8 @@ public enum Opcode
     Pow,
     Lrp,
     Saturate,
+    DclInputPSSGV,
+    DclInputPSSIV,
+
+    HSDecls, // DXBC opcode 113: hull declaration-region marker
 }

@@ -36,6 +36,9 @@ public static class IRAlgebraicSimplification
 
         bool leftIsConst = be.Left is IRExpression.ConstantExpression;
         bool rightIsConst = be.Right is IRExpression.ConstantExpression;
+        if (be.FloatOperands && (be.Left is IRExpression.ConstantExpression { Kind: not IRExpression.ConstantExpression.ConstantKind.Float }
+            || be.Right is IRExpression.ConstantExpression { Kind: not IRExpression.ConstantExpression.ConstantKind.Float }))
+            return expr;
 
         switch (be.Operation)
         {

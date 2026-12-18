@@ -84,8 +84,8 @@ public static class IRValueNumbering
             string r = be.Right.ToString() ?? "";
 
             return string.CompareOrdinal(l, r) <= 0
-                ? $"{be.Operation}({l},{r})"
-                : $"{be.Operation}({r},{l})";
+                ? $"{be.Operation}:{be.FloatOperands}({l},{r})"
+                : $"{be.Operation}:{be.FloatOperands}({r},{l})";
         }
 
         return expr.ToString() ?? "";

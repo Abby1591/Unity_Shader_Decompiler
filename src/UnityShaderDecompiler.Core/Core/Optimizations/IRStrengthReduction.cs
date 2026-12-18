@@ -46,7 +46,7 @@ public static class IRStrengthReduction
         if (variable is null || constant is null || constant.RawValues.Length == 0)
             return expr;
 
-        if (constant.Kind is IRExpression.ConstantExpression.ConstantKind.Int or IRExpression.ConstantExpression.ConstantKind.UInt)
+        if (!be.FloatOperands && constant.Kind is (IRExpression.ConstantExpression.ConstantKind.Int or IRExpression.ConstantExpression.ConstantKind.UInt))
         {
             uint v = constant.RawValues[0];
             if (!constant.RawValues.All(x => x == v))
@@ -74,6 +74,7 @@ public static class IRStrengthReduction
             return new IRExpression.BinaryExpression
             {
                 Operation = IRExpression.BinaryOperation.Add,
+                FloatOperands = be.FloatOperands,
                 Left = variable,
                 Right = variable,
             };

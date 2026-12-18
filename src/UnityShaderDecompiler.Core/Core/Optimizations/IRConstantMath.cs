@@ -31,6 +31,12 @@ public static class IRConstantMath
         _ => 0
     };
 
+    public static IRExpression.ConstantExpression InBinaryDomain(IRExpression.BinaryExpression expression,
+        IRExpression.ConstantExpression constant) => expression.FloatOperands
+            && constant.Kind != IRExpression.ConstantExpression.ConstantKind.Double
+            ? new IRExpression.ConstantExpression { Kind = IRExpression.ConstantExpression.ConstantKind.Float, RawValues = constant.RawValues }
+            : constant;
+
     public static bool TryFoldBinary(
         IRExpression.BinaryOperation op,
         IRExpression.ConstantExpression left,

@@ -264,7 +264,9 @@ public static class HlslStatementBuilder
                     continue;
 
                 default:
-                    // IRLabel, IRCall, IRInterfaceCall, IRPhase, IRAtomicOp,
+                    // IRAtomicOp remains a raw wrapper so its side-effecting
+                    // Defines/Uses stay visible to the printer and fusion pass.
+                    // IRLabel, IRCall, IRInterfaceCall, IRPhase,
                     // IRBarrier, IRPhi — all rare
                     // in the shaders this project targets (hull/geometry/
                     // compute stages, or post-SSA-only nodes). Preserved

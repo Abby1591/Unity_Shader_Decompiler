@@ -702,6 +702,340 @@
             "unity_SpecCube1_ProbePosition": 36,
             "unity_WorldToObject": 13,
             "unity_WorldTransformParams": 11
+          },
+          "programBindings": {
+            "Vertex": {
+              "6": {
+                "textures": [],
+                "buffers": []
+              },
+              "7": {
+                "textures": [],
+                "buffers": []
+              },
+              "8": {
+                "textures": [],
+                "buffers": []
+              },
+              "9": {
+                "textures": [],
+                "buffers": []
+              },
+              "10": {
+                "textures": [],
+                "buffers": []
+              },
+              "11": {
+                "textures": [],
+                "buffers": []
+              },
+              "12": {
+                "textures": [],
+                "buffers": []
+              },
+              "13": {
+                "textures": [],
+                "buffers": []
+              }
+            },
+            "Fragment": {
+              "18": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 9,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_OcclusionMap",
+                    "slot": 6,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_EmissionMap",
+                    "slot": 7,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_SpecCube0",
+                    "slot": 8,
+                    "samplerSlot": 0,
+                    "dimension": 8
+                  },
+                  {
+                    "name": "unity_SpecCube1",
+                    "slot": 9,
+                    "samplerSlot": -1,
+                    "dimension": 8
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 10,
+                    "samplerSlot": 1,
+                    "dimension": 6
+                  }
+                ],
+                "buffers": []
+              },
+              "19": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 9,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_OcclusionMap",
+                    "slot": 6,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_EmissionMap",
+                    "slot": 7,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_SpecCube0",
+                    "slot": 8,
+                    "samplerSlot": 0,
+                    "dimension": 8
+                  },
+                  {
+                    "name": "unity_SpecCube1",
+                    "slot": 9,
+                    "samplerSlot": -1,
+                    "dimension": 8
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 10,
+                    "samplerSlot": 1,
+                    "dimension": 6
+                  }
+                ],
+                "buffers": []
+              },
+              "20": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 9,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 10,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_OcclusionMap",
+                    "slot": 6,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_EmissionMap",
+                    "slot": 7,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_ShadowMapTexture",
+                    "slot": 8,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_SpecCube0",
+                    "slot": 9,
+                    "samplerSlot": 0,
+                    "dimension": 8
+                  },
+                  {
+                    "name": "unity_SpecCube1",
+                    "slot": 10,
+                    "samplerSlot": -1,
+                    "dimension": 8
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 11,
+                    "samplerSlot": 1,
+                    "dimension": 6
+                  }
+                ],
+                "buffers": []
+              },
+              "21": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 9,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 10,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_OcclusionMap",
+                    "slot": 6,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_EmissionMap",
+                    "slot": 7,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_ShadowMapTexture",
+                    "slot": 8,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_SpecCube0",
+                    "slot": 9,
+                    "samplerSlot": 0,
+                    "dimension": 8
+                  },
+                  {
+                    "name": "unity_SpecCube1",
+                    "slot": 10,
+                    "samplerSlot": -1,
+                    "dimension": 8
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 11,
+                    "samplerSlot": 1,
+                    "dimension": 6
+                  }
+                ],
+                "buffers": []
+              }
+            }
           }
         },
         {
@@ -1086,6 +1420,825 @@
             "unity_ProbeVolumeWorldToObject": 17,
             "unity_WorldToObject": 4,
             "unity_WorldTransformParams": 2
+          },
+          "programBindings": {
+            "Vertex": {
+              "27": {
+                "textures": [],
+                "buffers": []
+              },
+              "28": {
+                "textures": [],
+                "buffers": []
+              },
+              "29": {
+                "textures": [],
+                "buffers": []
+              },
+              "30": {
+                "textures": [],
+                "buffers": []
+              },
+              "31": {
+                "textures": [],
+                "buffers": []
+              },
+              "32": {
+                "textures": [],
+                "buffers": []
+              },
+              "33": {
+                "textures": [],
+                "buffers": []
+              },
+              "34": {
+                "textures": [],
+                "buffers": []
+              },
+              "35": {
+                "textures": [],
+                "buffers": []
+              },
+              "36": {
+                "textures": [],
+                "buffers": []
+              },
+              "37": {
+                "textures": [],
+                "buffers": []
+              },
+              "38": {
+                "textures": [],
+                "buffers": []
+              },
+              "39": {
+                "textures": [],
+                "buffers": []
+              }
+            },
+            "Fragment": {
+              "50": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTexture0",
+                    "slot": 6,
+                    "samplerSlot": 1,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 7,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  }
+                ],
+                "buffers": []
+              },
+              "51": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 1,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 6,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  }
+                ],
+                "buffers": []
+              },
+              "52": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTexture0",
+                    "slot": 6,
+                    "samplerSlot": 1,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTextureB0",
+                    "slot": 7,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 8,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  }
+                ],
+                "buffers": []
+              },
+              "53": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTextureB0",
+                    "slot": 6,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTexture0",
+                    "slot": 7,
+                    "samplerSlot": 1,
+                    "dimension": 8
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 8,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  }
+                ],
+                "buffers": []
+              },
+              "54": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTexture0",
+                    "slot": 6,
+                    "samplerSlot": 1,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 7,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  }
+                ],
+                "buffers": []
+              },
+              "55": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 9,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTexture0",
+                    "slot": 6,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTextureB0",
+                    "slot": 7,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 8,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  },
+                  {
+                    "name": "_ShadowMapTexture",
+                    "slot": 9,
+                    "samplerSlot": 1,
+                    "dimension": 4
+                  }
+                ],
+                "buffers": []
+              },
+              "56": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 9,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTexture0",
+                    "slot": 6,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTextureB0",
+                    "slot": 7,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 8,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  },
+                  {
+                    "name": "_ShadowMapTexture",
+                    "slot": 9,
+                    "samplerSlot": 1,
+                    "dimension": 4
+                  }
+                ],
+                "buffers": []
+              },
+              "57": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_ShadowMapTexture",
+                    "slot": 6,
+                    "samplerSlot": 1,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 7,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  }
+                ],
+                "buffers": []
+              },
+              "58": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_ShadowMapTexture",
+                    "slot": 6,
+                    "samplerSlot": 1,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTexture0",
+                    "slot": 7,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 8,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  }
+                ],
+                "buffers": []
+              },
+              "59": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTexture0",
+                    "slot": 6,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 7,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  },
+                  {
+                    "name": "_ShadowMapTexture",
+                    "slot": 8,
+                    "samplerSlot": 1,
+                    "dimension": 8
+                  }
+                ],
+                "buffers": []
+              },
+              "60": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTexture0",
+                    "slot": 6,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 7,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  },
+                  {
+                    "name": "_ShadowMapTexture",
+                    "slot": 8,
+                    "samplerSlot": 1,
+                    "dimension": 8
+                  }
+                ],
+                "buffers": []
+              },
+              "61": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 9,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTextureB0",
+                    "slot": 6,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTexture0",
+                    "slot": 7,
+                    "samplerSlot": 2,
+                    "dimension": 8
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 8,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  },
+                  {
+                    "name": "_ShadowMapTexture",
+                    "slot": 9,
+                    "samplerSlot": 1,
+                    "dimension": 8
+                  }
+                ],
+                "buffers": []
+              },
+              "62": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 9,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTextureB0",
+                    "slot": 6,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_LightTexture0",
+                    "slot": 7,
+                    "samplerSlot": 2,
+                    "dimension": 8
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 8,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  },
+                  {
+                    "name": "_ShadowMapTexture",
+                    "slot": 9,
+                    "samplerSlot": 1,
+                    "dimension": 8
+                  }
+                ],
+                "buffers": []
+              }
+            }
           }
         },
         {
@@ -1380,6 +2533,252 @@
             "unity_ObjectToWorld": 12,
             "unity_WorldToObject": 13,
             "unity_WorldTransformParams": 11
+          },
+          "programBindings": {
+            "Vertex": {
+              "65": {
+                "textures": [],
+                "buffers": []
+              },
+              "66": {
+                "textures": [],
+                "buffers": []
+              },
+              "67": {
+                "textures": [],
+                "buffers": []
+              },
+              "68": {
+                "textures": [],
+                "buffers": []
+              }
+            },
+            "Fragment": {
+              "71": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 0,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 1,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_OcclusionMap",
+                    "slot": 6,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_EmissionMap",
+                    "slot": 7,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  }
+                ],
+                "buffers": []
+              },
+              "72": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 1,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_OcclusionMap",
+                    "slot": 6,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_EmissionMap",
+                    "slot": 7,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 8,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  }
+                ],
+                "buffers": []
+              },
+              "73": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 0,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 1,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_OcclusionMap",
+                    "slot": 6,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_EmissionMap",
+                    "slot": 7,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  }
+                ],
+                "buffers": []
+              },
+              "74": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 1,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailMask",
+                    "slot": 1,
+                    "samplerSlot": 6,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailAlbedo",
+                    "slot": 2,
+                    "samplerSlot": 7,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_MetallicGlossMap",
+                    "slot": 3,
+                    "samplerSlot": 3,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_BumpMap",
+                    "slot": 4,
+                    "samplerSlot": 2,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_DetailNormal",
+                    "slot": 5,
+                    "samplerSlot": 8,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_OcclusionMap",
+                    "slot": 6,
+                    "samplerSlot": 4,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "_EmissionMap",
+                    "slot": 7,
+                    "samplerSlot": 5,
+                    "dimension": 4
+                  },
+                  {
+                    "name": "unity_ProbeVolumeSH",
+                    "slot": 8,
+                    "samplerSlot": 0,
+                    "dimension": 6
+                  }
+                ],
+                "buffers": []
+              }
+            }
           }
         },
         {
@@ -1605,6 +3004,40 @@
             "unity_MatrixVP": 10,
             "unity_ObjectToWorld": 8,
             "unity_WorldToObject": 9
+          },
+          "programBindings": {
+            "Vertex": {
+              "76": {
+                "textures": [],
+                "buffers": []
+              },
+              "77": {
+                "textures": [],
+                "buffers": []
+              }
+            },
+            "Fragment": {
+              "79": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 0
+                  }
+                ],
+                "buffers": []
+              },
+              "80": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 0
+                  }
+                ],
+                "buffers": []
+              }
+            }
           }
         }
       ]

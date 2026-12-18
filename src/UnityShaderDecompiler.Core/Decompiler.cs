@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -49,6 +50,15 @@ public sealed class DecompileOptions
 
     /// <summary>Emit progress and diagnostics to stdout.</summary>
     public bool Verbose { get; init; } = true;
+
+    /// <summary>Skip large diagnostic dumps but retain warnings and progress.</summary>
+    public bool CompactLog { get; init; }
+
+    // Experimental 03C: validated exact-state dispatch/probe, never default.
+    public string? ExactVariantPlanPath { get; init; }
+    public int? ExactVariantProbe { get; init; }
+    /// <summary>Retain the legacy all-program IR scan for comparison/diagnostics.</summary>
+    public bool ExactVariantFullScan { get; init; }
 }
 
 /// <summary>One subprogram that produced an HLSL function.</summary>
@@ -72,6 +82,7 @@ public sealed class DecompiledSubprogram
     // The keyword set this subprogram was compiled for. Variants of one pass
     // differ only here; the pass is decompiled from the base one.
     public required string[] Keywords { get; init; }
+    public string[] LocalKeywords { get; init; } = Array.Empty<string>();
 
     // Serialized program type (DX11VertexSM40, DX11HullSM50, ...); the shader
     // model needed for the pass's #pragma target comes from this.
@@ -85,7 +96,16 @@ public sealed class DecompilationResult
     public required ShaderProject Project { get; init; }
     public required HlslShaderNode Shader { get; init; }
     public required string ShaderText { get; init; }
+    /// <summary>Materialized stage functions. In selective exact-plan mode, only emitted indices are included.</summary>
     public required IReadOnlyList<DecompiledSubprogram> Subprograms { get; init; }
+    /// <summary>Initial IR pipeline invocations; excludes per-pass isolation/re-linking.</summary>
+    public int InitialIrRuns { get; init; }
+    /// <summary>DXBC stage candidates inspected without running the initial IR pipeline.</summary>
+    public int InventoryOnlyPrograms { get; init; }
+    /// <summary>Initial full DXBC decodes (excluding later per-pass isolation).</summary>
+    public int FullDxbcDecodes { get; init; }
+    /// <summary>Initial framing-only instruction scans for unselected candidates.</summary>
+    public int InventoryDxbcScans { get; init; }
     public required IReadOnlyList<HlslPassNode> Passes { get; init; }
     public string? OutputPath { get; init; }
 }
@@ -94,7 +114,7 @@ public sealed class DecompilationResult
 /// The decompilation pipeline itself, decoupled from the CLI. Program.cs
 /// parses arguments and delegates here; tests call it directly in-process.
 /// </summary>
-public static class Decompiler
+public static partial class Decompiler
 {
     private static TextWriter Log(DecompileOptions options) =>
         options.Verbose ? Console.Out : TextWriter.Null;
@@ -112,6 +132,19 @@ public static class Decompiler
         ArgumentNullException.ThrowIfNull(project);
         options ??= new DecompileOptions();
         TextWriter log = Log(options);
+        if (options.ExactVariantProbe is not null && options.ExactVariantPlanPath is null)
+            throw new ArgumentException("Exact variant probe requires an exact variant plan.");
+        using var profile = new DecompileProfile(options.ExactVariantPlanPath is not null && options.Verbose, log);
+        profile.Snapshot("start");
+        var planStamp = profile.Start();
+        var exactPlan = options.ExactVariantPlanPath is { } planPath
+            ? ExactVariantPlan.Load(project, planPath) : null;
+        profile.End("plan-load", planStamp);
+        profile.Snapshot("after-plan");
+        if (options.ExactVariantFullScan && exactPlan is null)
+            throw new ArgumentException("Exact variant full scan requires an exact variant plan.");
+        if (options.ExactVariantProbe is < 0)
+            throw new ArgumentException("Exact variant probe must be nonnegative.");
 
         log.WriteLine("Unity Shader Parser");
         log.WriteLine("-------------------");
@@ -132,7 +165,13 @@ public static class Decompiler
         // Unity 2019.3+ (including Unity 6) serialized shader-blob entry
         // layout: every subprogram entry carries an explicit segment index.
         int[] version = { 2022, 3, 62 };
+        var tableStamp = profile.Start();
         var program = new ShaderProgram(reader, version);
+        var parameterEntries = program.ParameterEntries(project.Metadata.Raw,
+            project.Metadata.SubShaders.SelectMany(ss => ss.Passes)
+                .SelectMany(pass => pass.ProgramIndices.Values).SelectMany(indices => indices));
+        profile.End("blob-table", tableStamp);
+        log.WriteLine($"Blob parameter entries: {parameterEntries.Count} excluded by metadata.");
 
         log.WriteLine($"SubPrograms: {program.entries.Length}");
         log.WriteLine();
@@ -147,7 +186,16 @@ public static class Decompiler
         log.WriteLine("Loading SubPrograms...");
         log.WriteLine();
 
-        program.Read(reader, 0);
+        // Preserve the full legacy scan for diagnostic modes. Selective exact
+        // plans stream entries rather than retaining every serialized byte array.
+        var requiredPrograms = exactPlan is not null && !options.ExactVariantFullScan &&
+            !options.SaveSubprograms && !options.DumpStages
+            ? exactPlan.RequiredProgramIndices(options.ExactVariantProbe) : null;
+        var loadStamp = profile.Start();
+        if (requiredPrograms is null)
+            program.Read(reader, 0, parameterEntries);
+        profile.End("initial-subprogram-load", loadStamp);
+        profile.Snapshot("after-blob-table");
 
         if (options.OutRoot is { } createRoot)
             Directory.CreateDirectory(createRoot);
@@ -169,10 +217,22 @@ public static class Decompiler
             .SelectMany(ss => ss.Passes)
             .ToList();
         var candidates = new List<DecompiledSubprogram>();
+        var exactInventory = new Dictionary<int, ExactVariantCandidate>();
+        // Explicit all-program artifacts and IR stage dumps retain their old
+        // scope. Ordinary exact plans use the same validated inventory without
+        // retaining IR/AST for unselected programs.
+        int initialIrRuns = 0, inventoryOnlyPrograms = 0;
+        int fullDxbcDecodes = 0, inventoryDxbcScans = 0;
+        if (exactPlan is not null)
+            log.WriteLine(requiredPrograms is null ? "Exact selection: full scan" :
+                $"Exact selection: {requiredPrograms.Count} requested unique indices (inventory remains complete)");
 
         for (int i = 0; i < program.m_SubPrograms.Length; i++)
         {
-            var sp = program.m_SubPrograms[i];
+            if (exactPlan is not null && i % 256 == 0) profile.Snapshot($"scan-{i}");
+            var entryStamp = profile.Start();
+            var sp = requiredPrograms is null ? program.m_SubPrograms[i] : program.ReadSubProgram(reader, i, 0, parameterEntries);
+            profile.End("read-entry", entryStamp);
 
             log.WriteLine($"========== SubProgram {i} ==========");
 
@@ -206,7 +266,13 @@ public static class Decompiler
                 // Classifier: kind + (for non-compute) the 0x26-byte header
                 // of 4 per-class resource EXTENTS + flag byte. The header is
                 // the only RDEF metadata guaranteed to survive the strip.
-                UnityShaderBlob blob = UnityShaderBlob.Parse(sp.m_ProgramCode, "shipped");
+                bool unselected = requiredPrograms is not null && !requiredPrograms.Contains(i);
+                // Strict diagnostics still decode all operands. Ordinary selective
+                // plans retain full candidate/signature validation and framing checks.
+                bool framingOnly = unselected && !options.FailOnError;
+                var decodeStamp = profile.Start();
+                UnityShaderBlob blob = UnityShaderBlob.ParseForDecompiler(sp.m_ProgramCode,
+                    "shipped", framingOnly, out var parsedDxbc);
                 UnityNonComputeHeader? header = blob.Header;
                 if (header is { } h)
                     log.WriteLine(
@@ -227,8 +293,11 @@ public static class Decompiler
 
                 log.WriteLine($"DXBC Size: {dxbc.Length} bytes");
 
-                var dxbcFile = new DxbcFile();
-                dxbcFile.Load(dxbc);
+                var dxbcFile = parsedDxbc ?? new DxbcFile();
+                if (parsedDxbc is null)
+                    dxbcFile.Load(dxbc, framingOnly);
+                profile.End(framingOnly ? "inventory-dxbc" : "full-dxbc", decodeStamp);
+                if (framingOnly) inventoryDxbcScans++; else fullDxbcDecodes++;
 
                 if (options.SaveSubprograms && options.OutRoot is { } dxbcRoot)
                 {
@@ -237,7 +306,29 @@ public static class Decompiler
                     log.WriteLine($"Saved: {dxbcPath}");
                 }
 
+                if (unselected)
+                {
+                    if (HlslAstBuilder.StageFromProgramType(sp.m_ProgramType) is { } stage)
+                    {
+                        if (dxbcFile.Shader is null)
+                            throw new InvalidDataException("DXBC stage candidate has no shader instruction chunk.");
+                        exactInventory.Add(i, new ExactVariantCandidate(i, stage,
+                            sp.m_Keywords ?? Array.Empty<string>(), sp.m_LocalKeywords ?? Array.Empty<string>(),
+                            dxbcFile.InputSignature?.Elements, dxbcFile.OutputSignature?.Elements,
+                            exactPlan?.SchemaVersion == 4 ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(dxbc)) : null));
+                        inventoryOnlyPrograms++;
+                        foreach (var warning in dxbcFile.Shader.Warnings)
+                            log.WriteLine(warning);
+                    }
+                    log.WriteLine("Exact selection: inventory only (IR/AST skipped).");
+                    log.WriteLine();
+                    continue;
+                }
+
+                initialIrRuns++;
+                var irStamp = profile.Start();
                 IRPipeline.Result pipelineResult = IRPipeline.Run(dxbcFile, options.DumpStages, options.FailOnError);
+                profile.End("initial-ir", irStamp);
 
                 if (options.DumpStages)
                 {
@@ -248,16 +339,20 @@ public static class Decompiler
                     }
                 }
 
-                log.WriteLine("IR (post-optimization, pattern-recognized, metadata-bound)");
-                log.WriteLine("------------------------------------------------------------");
-
-                foreach (var block in pipelineResult.Blocks)
+                if (!options.CompactLog)
                 {
-                    foreach (var stmt in block.Statements)
-                        log.WriteLine(stmt);
-                }
+                    log.WriteLine("IR (post-optimization, pattern-recognized, metadata-bound)");
+                    log.WriteLine("------------------------------------------------------------");
 
-                log.WriteLine();
+                    foreach (var block in pipelineResult.Blocks)
+                    {
+                        foreach (var stmt in block.Statements)
+                            log.WriteLine(stmt);
+                    }
+
+                    log.WriteLine();
+
+                }
 
                 if (!pipelineResult.SsaVerification.IsValid)
                 {
@@ -298,14 +393,18 @@ public static class Decompiler
                     log.WriteLine($"Shader Version Token : 0x{dxbcFile.Shader.VersionToken:X8}");
                     log.WriteLine($"Instruction DWORDs   : {dxbcFile.Shader.DeclaredDwordCount}");
                     log.WriteLine();
-                    log.WriteLine("Instructions");
-                    log.WriteLine("------------");
-
-                    foreach (var inst in dxbcFile.Shader.Instructions)
+                    if (!options.CompactLog)
                     {
-                        log.WriteLine($"{inst.Name,-20} Length={inst.Length}");
-                        foreach (var operand in inst.Operands)
-                            log.WriteLine(operand);
+                        log.WriteLine("Instructions");
+                        log.WriteLine("------------");
+
+                        foreach (var inst in dxbcFile.Shader.Instructions)
+                        {
+                            log.WriteLine($"{inst.Name,-20} Length={inst.Length}");
+                            foreach (var operand in inst.Operands)
+                                log.WriteLine(operand);
+                        }
+
                     }
 
                     foreach (var warning in dxbcFile.Shader.Warnings)
@@ -320,6 +419,7 @@ public static class Decompiler
                 // to and the variant it pairs with are resolved after the
                 // loop (see BuildVariantPasses), so just stash the function +
                 // the data the pairing needs.
+                var astStamp = profile.Start();
                 HlslFunctionNode? function = HlslAstBuilder.BuildFunction(
                     $"program{i}",
                     sp.m_ProgramType,
@@ -329,6 +429,7 @@ public static class Decompiler
                     dxbcFile.OutputSignature,
                     dxbcFile.PatchConstantSignature);
 
+                profile.End("initial-ast", astStamp);
                 if (function is null)
                 {
                     log.WriteLine($"Stage 2: {sp.m_ProgramType} has no HLSL AST mapping (not DX11 SM4/5), skipped.");
@@ -349,8 +450,14 @@ public static class Decompiler
                         InputInterpolators = InterfaceInterpKey(dxbcFile.InputSignature?.Elements),
                         OutputInterpolators = InterfaceInterpKey(dxbcFile.OutputSignature?.Elements),
                         Keywords = sp.m_Keywords ?? Array.Empty<string>(),
+                        LocalKeywords = sp.m_LocalKeywords ?? Array.Empty<string>(),
                         ProgramType = sp.m_ProgramType,
                     });
+                    if (exactPlan is not null)
+                        exactInventory.Add(i, new ExactVariantCandidate(i, function.Stage,
+                            sp.m_Keywords ?? Array.Empty<string>(), sp.m_LocalKeywords ?? Array.Empty<string>(),
+                            dxbcFile.InputSignature?.Elements, dxbcFile.OutputSignature?.Elements,
+                            exactPlan?.SchemaVersion == 4 ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(dxbc)) : null));
                     log.WriteLine($"Stage 2: collected {function.Stage} function '{function.Name}' (subprogram {i}).");
                 }
 
@@ -378,14 +485,27 @@ public static class Decompiler
 
         log.WriteLine();
 
+        profile.Snapshot("after-initial-scan");
+        if (exactPlan is not null)
+            log.WriteLine($"DXBC initial decode: {fullDxbcDecodes} full; {inventoryDxbcScans} framing-only (excluding per-pass isolation).");
+        var attachStamp = profile.Start();
         // Stage 2b — recover the pass each candidate belongs to from the
         // serialization order and emit one pass per distinct compiled
         // (vertex, fragment) variant pair.
-        BuildVariantPasses(astShader, allPasses, candidates, log);
-
-        ApplyGrabTextures(astShader);
+        log.WriteLine($"Collected {candidates.Count} HLSL stage candidates from {program.entries.Length} subprogram entries.");
+        if (exactPlan is not null)
+            log.WriteLine($"Exact inventory: {exactInventory.Count} stage candidates; initial IR runs: {initialIrRuns}; inventory-only: {inventoryOnlyPrograms}.");
+        if (exactPlan is null)
+        {
+            BuildVariantPasses(astShader, allPasses, candidates, log);
+            ApplyGrabTextures(astShader);
+        }
+        else
+            BuildExactVariantPasses(astShader, candidates, exactInventory, exactPlan, project.Metadata, options.ExactVariantProbe, log);
 
         log.WriteLine();
+        profile.End("attach-and-isolate", attachStamp);
+        profile.Snapshot("after-attach");
         log.WriteLine("HLSL AST (Stage 2)");
         log.WriteLine("-------------------");
         log.WriteLine($"Shader '{astShader.Name}', {astShader.Properties.Count} properties, {astShader.SubShaders.Count} subshaders");
@@ -397,8 +517,13 @@ public static class Decompiler
                 $"structs={pass.Structs.Count} resources={pass.Resources.Count}");
         }
 
+        var printStamp = profile.Start();
         string text = HlslPrettyPrinter.Print(
             astShader, options.FuseTemps, !options.KeepRegisterBindings);
+        profile.End("pretty-print", printStamp);
+        profile.Snapshot("after-print");
+        if (exactPlan?.SchemaVersion is 2 or 4)
+            text = "// 03F.8 experimental projected-stage plan; not an exact dispatch or runtime shader.\n" + text;
 
         // Stage 13.5 — surface-shader recognition: when a pass carries the
         // compiled signature of a `#pragma surface surf ...` source, rewrite
@@ -406,7 +531,7 @@ public static class Decompiler
         // original HLSLPROGRAM passes are kept as a comment only with
         // --keep-passes; by default the output is just the reconstructed
         // source so surface shaders match their original line count.
-        if (options.ReconstructSurfaceShaders)
+        if (options.ReconstructSurfaceShaders && exactPlan is null)
         {
             string? reconstructed = HlslSurfaceShaderRecognizer.TryReconstruct(
                 text, project.Metadata, options.KeepPasses);
@@ -420,13 +545,18 @@ public static class Decompiler
         string? outputPath = null;
         if (options.OutRoot is { } outRoot)
         {
-            outputPath = Path.Combine(outRoot, SafeFileName(astShader.Name) + ".shader");
+            string extension = exactPlan is null ? ".shader" : exactPlan.SchemaVersion is 2 or 4
+                ? (options.ExactVariantProbe is { } projectedProbe ? $"_ProjectedProbe{projectedProbe}.shader" : "_ProjectedDispatch.shader.txt")
+                : options.ExactVariantProbe is { } probe ? $"_ExactProbe{probe}.shader" : "_ExactDispatch.shader.txt";
+            outputPath = Path.Combine(outRoot, SafeFileName(astShader.Name) + extension);
             File.WriteAllText(outputPath, text);
             log.WriteLine();
             log.WriteLine($"Stage 13/14: full shader written to {outputPath} ({text.Length} chars)");
         }
 
         log.WriteLine();
+        profile.Snapshot("end");
+        profile.Report();
         log.WriteLine("Finished.");
 
         return new DecompilationResult
@@ -435,6 +565,10 @@ public static class Decompiler
             Shader = astShader,
             ShaderText = text,
             Subprograms = candidates,
+            InitialIrRuns = initialIrRuns,
+            InventoryOnlyPrograms = inventoryOnlyPrograms,
+            FullDxbcDecodes = fullDxbcDecodes,
+            InventoryDxbcScans = inventoryDxbcScans,
             Passes = astShader.SubShaders.SelectMany(ss => ss.Passes).ToList(),
             OutputPath = outputPath,
         };
@@ -498,23 +632,15 @@ public static class Decompiler
         if (candidates.Count == 0)
             return;
 
-        // Build texture property name mapping: texture properties (type=4) in
-        // declaration order map to t-register slots (0, 1, 2, ...). This lets
-        // the decompiler emit "Texture2D _MainTex : register(t0)" instead of
-        // "Texture2D t0 : register(t0)" — Unity needs variable names matching
-        // the Properties block to bind textures at runtime.
-        var textureNames = new Dictionary<uint, string>();
-        uint texSlot = 0;
-        foreach (HlslPropertyNode prop in astShader.Properties)
-            if (prop.Kind == HlslPropertyKind.Texture)
-                textureNames[texSlot++] = prop.Name;
+        // Property declaration order is NOT the compiled binding order.
+        // Unnamed resources remain anonymous if no explicit metadata/RDEF exists.
 
         // Unity serializes the subprograms each pass uses (m_BlobIndex per
         // stage), so use that association when the metadata carries it. The
         // stage-order grouping below is only a fallback for older exports.
         if (allPasses.Any(p => p.ProgramIndices.Count > 0))
         {
-            BuildVariantPassesFromMetadata(allPasses, candidates, textureNames, log);
+            BuildVariantPassesFromMetadata(allPasses, candidates, log);
             return;
         }
 
@@ -601,8 +727,8 @@ public static class Decompiler
                 foreach (string keyword in foldedKeywords)
                     shell.FoldedKeywords.Add(keyword);
 
-                AttachPassProgram(shell, v, textureNames, log);
-                AttachPassProgram(shell, f, textureNames, log);
+                AttachPassProgram(shell, v, log);
+                AttachPassProgram(shell, f, log);
                 totalPasses++;
             }
 
@@ -610,7 +736,7 @@ public static class Decompiler
             // (geometry/hull/domain/compute), attach to the shell pass.
             foreach (DecompiledSubprogram o in others)
             {
-                AttachPassProgram(shell, o, textureNames, log);
+                AttachPassProgram(shell, o, log);
                 totalPasses++;
             }
 
@@ -673,7 +799,6 @@ public static class Decompiler
     private static void BuildVariantPassesFromMetadata(
         List<HlslPassNode> allPasses,
         List<DecompiledSubprogram> candidates,
-        Dictionary<uint, string> textureNames,
         TextWriter log)
     {
         var byIndex = candidates.ToDictionary(c => c.Index);
@@ -724,11 +849,15 @@ public static class Decompiler
             {
                 DecompiledSubprogram chosen =
                     variants.FirstOrDefault(c => KeywordKey(c.Keywords) == baseKey) ?? variants[0];
-                AttachPassProgram(pass, chosen, textureNames, log);
+                AttachPassProgram(pass, chosen, log);
                 totalPrograms++;
             }
 
             bool emitBodies = keywordSets.Count <= MaxEmittedVariantBodies;
+            if (!emitBodies)
+                log.WriteLine($"WARNING: Pass '{pass.Name}' has {keywordSets.Count} keyword sets; " +
+                    $"only the base body is emitted (limit {MaxEmittedVariantBodies}). " +
+                    "Other permutations are not faithfully reconstructed.");
             foreach (var (key, keywords) in keywordSets)
             {
                 if (key == baseKey)
@@ -757,7 +886,7 @@ public static class Decompiler
                 {
                     AttachPassProgram(pass,
                         variants.First(c => KeywordKey(c.Keywords) == key),
-                        textureNames, log, variant);
+                        log, variant);
                     totalPrograms++;
                 }
                 pass.Variants.Add(variant);
@@ -794,10 +923,62 @@ public static class Decompiler
     // unioning cbuffer members the way the previous streaming loop did. When
     // variant is non-null the function and structs become that variant's body
     // instead (resources stay pass-wide).
+    private static void AttachRecoveredCbuffer(HlslPassNode pass, List<HlslResourceNode> local,
+        HlslResourceNode res, DecompiledSubprogram c, TextWriter log)
+    {
+        // Missing reads cannot be backed by the named original buffer. Keep
+        // their placeholder arrays separate so packoffsets remain meaningful.
+        var fallback = res.Variables.FirstOrDefault(v => v.Name == $"cb{res.Slot}_values");
+        if (fallback is not null)
+        {
+            res.Variables.Remove(fallback);
+            string suffix = $"_{c.Stage}_{c.Index}_b{res.Slot}";
+            string name = "_RecoveryMissing" + suffix;
+            var missing = pass.Resources.FirstOrDefault(r => r.RecoveryFallback && r.Name == name);
+            if (missing is null)
+            {
+                missing = new HlslResourceNode { Name = name, Kind = HlslResourceKind.ConstantBuffer, Slot = res.Slot, RecoveryAutoBind = true, RecoveryFallback = true };
+                missing.Variables.Add(new HlslCBufferVariable { Name = fallback.Name + suffix, TypeName = fallback.TypeName,
+                    Offset = 0, Size = fallback.Size, ArraySize = fallback.ArraySize });
+                pass.Resources.Add(missing);
+                log.WriteLine($"WARNING: unresolved constant buffer reads ({c.Stage} program {c.Index}, b{res.Slot}); placeholder is not original runtime data.");
+            }
+            local.Add(missing);
+        }
+        if (res.Variables.Count == 0) return;
+        res.RecoveryAutoBind = true;
+        // Same named buffer can occupy different registers per stage. Union
+        // matching declarations by name, never by the hardware slot.
+        var existing = pass.Resources.FirstOrDefault(r => r.Kind == HlslResourceKind.ConstantBuffer && !r.RecoveryFallback && r.Name == res.Name);
+        if (existing is null)
+        {
+            existing = new HlslResourceNode { Name = res.Name, Slot = res.Slot, Kind = HlslResourceKind.ConstantBuffer, RecoveryAutoBind = true };
+            pass.Resources.Add(existing);
+        }
+        foreach (var v in res.Variables)
+        {
+            var same = existing.Variables.FirstOrDefault(w => w.Name == v.Name);
+            if (same is not null)
+            {
+                if (same.Offset != v.Offset || same.TypeName != v.TypeName || same.ArraySize != v.ArraySize || same.PhysicalMatrixColumns != v.PhysicalMatrixColumns)
+                    log.WriteLine($"WARNING: incompatible recovered member {res.Name}.{v.Name}; first declaration retained, layout is not faithful.");
+                continue;
+            }
+            if (pass.Resources.Any(r => r.Kind == HlslResourceKind.ConstantBuffer && r != existing && r.Variables.Any(w => w.Name == v.Name)))
+            {
+                log.WriteLine($"WARNING: duplicate recovered member {v.Name} across named buffers; first declaration retained, runtime binding needs review.");
+                continue;
+            }
+            if (existing.Variables.Any(w => (ulong)v.Offset < (ulong)w.Offset + w.Size && (ulong)w.Offset < (ulong)v.Offset + v.Size))
+                log.WriteLine($"WARNING: overlapping recovered layout in {res.Name}: {v.Name}; packoffset may not be retained.");
+            existing.Variables.Add(v);
+        }
+        local.Add(res);
+    }
+
     private static void AttachPassProgram(
         HlslPassNode pass,
         DecompiledSubprogram c,
-        Dictionary<uint, string>? textureNames,
         TextWriter log,
         HlslPassVariant? variant = null)
     {
@@ -807,35 +988,120 @@ public static class Decompiler
 
         AttachFunction(pass, variant, c.Function);
 
+        var localTextures = new Dictionary<uint, string>();
+        var localSamplers = new Dictionary<uint, string>();
+        if (pass.ProgramTextureBindings.TryGetValue((c.Stage.ToString(), c.Index), out var bindings))
+        {
+            foreach (var b in bindings)
+            {
+                localTextures[(uint)b.Slot] = b.Name;
+                if (b.SamplerSlot >= 0)
+                    localSamplers.TryAdd((uint)b.SamplerSlot, b.Name.StartsWith('_')
+                        ? "sampler" + b.Name : "sampler_" + b.Name);
+            }
+        }
+        var localBuffers = new Dictionary<uint, string>();
+        if (pass.ProgramBufferBindings.TryGetValue((c.Stage.ToString(), c.Index), out var bufferBindings))
+            foreach (var b in bufferBindings)
+                if (!localTextures.ContainsKey((uint)b.Slot)) localBuffers[(uint)b.Slot] = b.Name;
+        var cbufferLayout = pass.Cbuffers;
+        if (pass.UsesRecoveredCbuffers)
+        {
+            cbufferLayout = new();
+            if (pass.ProgramConstantBuffers.TryGetValue((c.Stage.ToString(), c.Index), out var programBuffers))
+                foreach (var cb in programBuffers) cbufferLayout[(cb.Slot, cb.Stage)] = cb;
+            pass.FunctionCbuffers[c.Function] = cbufferLayout;
+            if (c.Function.PatchConstantFunction is { } pc) pass.FunctionCbuffers[pc] = cbufferLayout;
+            log.WriteLine($"  Constant buffer metadata ({c.Stage} program {c.Index}): {cbufferLayout.Count} buffers, {cbufferLayout.Values.Sum(b => b.Variables.Count)} members");
+            foreach (var cb in cbufferLayout.Values.OrderBy(b => b.Slot))
+                log.WriteLine($"    b{cb.Slot} = {cb.Name} ({cb.Variables.Count} members)");
+        }
         var resources = HlslAstBuilder.BuildResources(
             c.Pipeline.Program.Declarations,
             c.Dxbc.ResourceDefinition,
             c.Pipeline.Blocks,
-            pass.Cbuffers,
+            cbufferLayout,
             c.Stage.ToString(),
-            textureNames).ToList();
+            localTextures, localSamplers, localBuffers).ToList();
+        log.WriteLine($"  Resource metadata ({c.Stage} program {c.Index}): {localTextures.Count} textures, {localSamplers.Count} samplers");
+        foreach (var binding in localBuffers.OrderBy(p => p.Key))
+            log.WriteLine($"    buffer t{binding.Key} = {binding.Value}");
+        foreach (var binding in localTextures.OrderBy(p => p.Key))
+            log.WriteLine($"    t{binding.Key} = {binding.Value}");
+        var localResources = new List<HlslResourceNode>();
+        pass.FunctionResources[c.Function] = localResources;
+        if (c.Function.PatchConstantFunction is { } patchConstant)
+            pass.FunctionResources[patchConstant] = localResources;
 
         foreach (HlslResourceNode res in resources)
         {
+            // Texture/sampler register numbers belong to individual stages.
+            // Merge declarations by name and type, but keep the original
+            // local slot in each function's resource lookup.
+            if (res.Kind is HlslResourceKind.Texture or HlslResourceKind.Sampler)
+            {
+                var same = pass.Resources.FirstOrDefault(r => r.Kind == res.Kind
+                    && r.Name == res.Name && r.TypeHint == res.TypeHint);
+                if (same is null)
+                {
+                    if (pass.Resources.Any(r => r.Name == res.Name))
+                    {
+                        string originalName = res.Name;
+                        string prefix = $"{originalName}_{c.Stage}_{res.Slot}";
+                        res.Name = prefix;
+                        for (int suffix = 2; pass.Resources.Any(r => r.Name == res.Name); suffix++)
+                            res.Name = $"{prefix}_{suffix}";
+                        log.WriteLine($"WARNING: incompatible resource name {originalName}, emitted {res.Name}");
+                    }
+                    pass.Resources.Add(res);
+                    localResources.Add(res);
+                }
+                else
+                {
+                    // A shared name can occupy different registers per stage.
+                    // The local declaration retains its own slot for codegen.
+                    localResources.Add(same.Slot == res.Slot ? same : res);
+                }
+                continue;
+            }
+            if (pass.UsesRecoveredCbuffers && res.Kind == HlslResourceKind.ConstantBuffer)
+            {
+                AttachRecoveredCbuffer(pass, localResources, res, c, log);
+                continue;
+            }
+            if (res.Kind == HlslResourceKind.Uav)
+            {
+                // UAV binding is explicit. Do not emit two declarations with the same u#.
+                // Incompatible layouts across variants require variant-local declarations.
+                var shared = pass.Resources.FirstOrDefault(r => r.Kind == HlslResourceKind.Uav && r.Slot == res.Slot);
+                log.WriteLine($"  UAV metadata ({c.Stage} program {c.Index}): u{res.Slot} = {res.Name}, {res.TypeHint ?? "unresolved"}, stride {res.UavStructureStride?.ToString() ?? "n/a"}");
+                if (res.UavRecoveryDiagnostic is { } diagnostic)
+                    log.WriteLine($"  UAV recovery note: u{res.Slot}: {diagnostic}");
+                if (shared is null)
+                {
+                    pass.Resources.Add(res);
+                    localResources.Add(res);
+                }
+                else
+                {
+                    if (shared.TypeHint != res.TypeHint || shared.UavStructureStride != res.UavStructureStride
+                        || shared.UavGloballyCoherent != res.UavGloballyCoherent || shared.Name != res.Name)
+                        log.WriteLine($"WARNING: incompatible UAV declarations at u{res.Slot}; retaining first declaration; variant-local UAV layout required");
+                    localResources.Add(shared);
+                }
+                continue;
+            }
             // Cbuffers merge by slot: vert and frag subprograms of the same
             // pass touch the same constant-buffer slots, so union the
             // members (keeping the largest array size for any fallback).
-            // Match by slot only: two samplers that serve the same texture
-            // carry the same name but live in different registers, and
-            // dropping one leaves the body's sN reference undeclared.
+            // This branch is restricted to cbuffers/UAVs. Their full
+            // stage-specific reconstruction remains a separate task.
             HlslResourceNode? existing = pass.Resources.FirstOrDefault(r =>
                 r.Kind == res.Kind && r.Slot == res.Slot);
 
+            localResources.Add(res);
             if (existing is null)
             {
-                // Sampler name collision: two different sampler slots may both
-                // map to the same texture property (e.g. s0 and s2 both serve
-                // _MainTex). Append the slot index to make the name unique.
-                if (res.Kind == HlslResourceKind.Sampler
-                    && pass.Resources.Any(r => r.Kind == HlslResourceKind.Sampler && r.Name == res.Name))
-                {
-                    res.Name = $"{res.Name}{res.Slot}";
-                }
                 pass.Resources.Add(res);
             }
             else if (res.Kind == HlslResourceKind.ConstantBuffer)
@@ -867,7 +1133,7 @@ public static class Decompiler
         // declaration; member lookup is by name, so reads still resolve.
         var cbVars = new HashSet<string>(StringComparer.Ordinal);
         foreach (HlslResourceNode cb in pass.Resources
-            .Where(r => r.Kind == HlslResourceKind.ConstantBuffer)
+            .Where(r => !pass.UsesRecoveredCbuffers && r.Kind == HlslResourceKind.ConstantBuffer)
             .OrderBy(r => r.Slot))
         {
             // A variable listed in two cbuffers is an HLSL redefinition.
@@ -891,6 +1157,8 @@ public static class Decompiler
                 {
                     Name = name,
                     TypeName = v.TypeName,
+                    PhysicalMatrixColumns = v.PhysicalMatrixColumns,
+                    StructureArray = v.StructureArray,
                     Offset = v.Offset,
                     Size = v.Size,
                     ArraySize = v.ArraySize,

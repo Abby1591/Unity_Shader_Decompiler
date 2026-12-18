@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 using UnityShaderDecompiler.Core.DXBC.Instructions;
 
 namespace UnityShaderDecompiler.Core.DXBC.IR;
@@ -192,7 +193,10 @@ public partial class IRBuilder
                 BuildOutput(program, instruction);
                 break;
 
-            case Opcode.DclInputSVG: BuildInputSGV(program, instruction); break;
+            case Opcode.DclInputSVG:
+            case Opcode.DclInputPSSGV:
+            case Opcode.DclInputPSSIV:
+                BuildInputSGV(program, instruction); break;
             case Opcode.DclOutputSIV: BuildOutputSIV(program, instruction); break;
             case Opcode.DclGlobalFlags: BuildGlobalFlags(program, instruction); break;
 
@@ -424,6 +428,10 @@ public partial class IRBuilder
 
             // ===================== hull shader =====================
 
+            // This marker starts the hull declaration region. Individual
+            // declarations already populate program.Declarations; it has no
+            // executable IR or control-point/fork/join phase to lower.
+            case Opcode.HSDecls: break;
             case Opcode.HSControlPointPhase: BuildHSControlPointPhase(program, instruction); break;
             case Opcode.HSForkPhase: BuildHSForkPhase(program, instruction); break;
             case Opcode.HSJoinPhase: BuildHSJoinPhase(program, instruction); break;
@@ -483,55 +491,57 @@ public partial class IRBuilder
         }
     }
 
-    private IRExpression BuildExpression(Operand operand)
+    private IRExpression BuildExpression(Operand operand) =>
+        BuildWordOperand(operand, IRExpression.ConstantExpression.ConstantKind.Float);
+
+    private IRExpression BuildIntExpression(Operand operand) =>
+        BuildWordOperand(operand, IRExpression.ConstantExpression.ConstantKind.Int);
+
+    private IRExpression BuildUIntExpression(Operand operand) =>
+        BuildWordOperand(operand, IRExpression.ConstantExpression.ConstantKind.UInt);
+
+    // Recovery 02D.3: an operand modifier belongs to the consuming opcode's
+    // numeric domain, not the current HLSL storage type of the register.
+    // Materialize it as typed IR before SSA and optimization. In particular,
+    // iadd r0, r1, -r2 is NOT an integer view of a floating negation.
+    private IRExpression BuildWordOperand(Operand operand, IRExpression.ConstantExpression.ConstantKind kind)
     {
+        var modifier = operand.Modifier;
+        bool floating = kind == IRExpression.ConstantExpression.ConstantKind.Float;
+        if (!floating && (modifier is ShdrParser.OperandModifier.Abs or ShdrParser.OperandModifier.AbsNeg))
+            throw new InvalidDataException("DXBC abs/absneg source modifier is not valid for a 32-bit integer operand.");
+
         if (operand.RegisterType == RegisterType.Immediate32)
         {
-            return new IRExpression.ConstantExpression
-            {
-                RawValues = operand.Immediate32Values,
-                Kind = IRExpression.ConstantExpression.ConstantKind.Float
-            };
+            uint[] words = operand.Immediate32Values!;
+            // Fold a literal's modifier in its own domain. Never modify the
+            // parser's operand array; the same words may be reused elsewhere.
+            if (modifier != ShdrParser.OperandModifier.None)
+                words = words.Select(bits => floating ? modifier switch
+                {
+                    ShdrParser.OperandModifier.Neg => bits ^ 0x80000000u,
+                    ShdrParser.OperandModifier.Abs => bits & 0x7fffffffu,
+                    ShdrParser.OperandModifier.AbsNeg => bits | 0x80000000u,
+                    _ => bits,
+                } : unchecked(0u - bits)).ToArray();
+            return new IRExpression.ConstantExpression { RawValues = words, Kind = kind };
         }
 
-        return new IRExpression.RegisterExpression
-        {
-            Register = BuildRegister(operand)
-        };
-    }
-
-    private IRExpression BuildIntExpression(Operand operand)
-    {
-        if (operand.RegisterType == RegisterType.Immediate32)
-        {
-            return new IRExpression.ConstantExpression
+        IRRegister register = BuildRegister(operand);
+        register.Modifier = ShdrParser.OperandModifier.None;
+        IRExpression value = new IRExpression.RegisterExpression { Register = register };
+        // Separate the modifier from the storage identity. The intrinsic
+        // survives the generic IR expression rewriter and SSA renaming.
+        if (modifier is ShdrParser.OperandModifier.Abs or ShdrParser.OperandModifier.AbsNeg)
+            value = IntegerNode(IRExpression.IRIntrinsic.FloatAbsBits, value);
+        if (modifier is ShdrParser.OperandModifier.Neg or ShdrParser.OperandModifier.AbsNeg)
+            value = IntegerNode(kind switch
             {
-                RawValues = operand.Immediate32Values!,
-                Kind = IRExpression.ConstantExpression.ConstantKind.Int
-            };
-        }
-
-        return new IRExpression.RegisterExpression
-        {
-            Register = BuildRegister(operand)
-        };
-    }
-
-    private IRExpression BuildUIntExpression(Operand operand)
-    {
-        if (operand.RegisterType == RegisterType.Immediate32)
-        {
-            return new IRExpression.ConstantExpression
-            {
-                RawValues = operand.Immediate32Values!,
-                Kind = IRExpression.ConstantExpression.ConstantKind.UInt
-            };
-        }
-
-        return new IRExpression.RegisterExpression
-        {
-            Register = BuildRegister(operand)
-        };
+                IRExpression.ConstantExpression.ConstantKind.Int => IRExpression.IRIntrinsic.INegBits,
+                IRExpression.ConstantExpression.ConstantKind.UInt => IRExpression.IRIntrinsic.UNegBits,
+                _ => IRExpression.IRIntrinsic.FloatNegBits,
+            }, value);
+        return value;
     }
 
     private IRExpression BuildDoubleExpression(Operand operand)
@@ -551,30 +561,32 @@ public partial class IRBuilder
         };
     }
     
-    private IRExpression BuildBoolExpression(Operand operand)
+    private IRExpression BuildBoolExpression(Operand operand, bool testZero = false)
     {
-        IRExpression expression = BuildExpression(operand);
-
-        if (expression.Type == IRValueType.Bool)
-            return expression;
-
-        return new IRExpression.BinaryExpression
-        {
-            Operation = IRExpression.BinaryOperation.NotEqual,
-            Left = expression,
-            Right = new IRExpression.ConstantExpression
-            {
-                Kind = expression.Type switch
-                {
-                    IRValueType.Int => IRExpression.ConstantExpression.ConstantKind.Int,
-                    IRValueType.UInt => IRExpression.ConstantExpression.ConstantKind.UInt,
-                    _ => IRExpression.ConstantExpression.ConstantKind.Float
-                },
-                RawValues = new uint[] { 0 }
-            }
-        };
+        // DXBC flow tests and movc examine the word, not its float value.
+        // In particular, negative zero (0x80000000) is a nonzero word.
+        return IntegerNode(testZero ? IRExpression.IRIntrinsic.TestWordZero
+            : IRExpression.IRIntrinsic.TestWordNonZero, BuildUIntExpression(operand));
     }
-    
+
+        // Only intrinsics with exclusively float operands. Shared double
+        // builders, integer bit scans, conversion and interpolation operands
+        // are not classified from the intrinsic's spelling alone.
+        private static bool IsFloatMathIntrinsic(IRExpression.IRIntrinsic op) => op is
+            IRExpression.IRIntrinsic.Sqrt or IRExpression.IRIntrinsic.Rsqrt or IRExpression.IRIntrinsic.Min
+            or IRExpression.IRIntrinsic.Max or IRExpression.IRIntrinsic.Pow or IRExpression.IRIntrinsic.Exp2
+            or IRExpression.IRIntrinsic.Log2 or IRExpression.IRIntrinsic.Reciprocal or IRExpression.IRIntrinsic.Clamp01
+            or IRExpression.IRIntrinsic.FractionalPart or IRExpression.IRIntrinsic.RoundNearestEven
+            or IRExpression.IRIntrinsic.Floor or IRExpression.IRIntrinsic.Ceiling or IRExpression.IRIntrinsic.Truncate
+            or IRExpression.IRIntrinsic.Sin or IRExpression.IRIntrinsic.Cos or IRExpression.IRIntrinsic.Tan
+            or IRExpression.IRIntrinsic.Asin or IRExpression.IRIntrinsic.Acos or IRExpression.IRIntrinsic.Atan
+            or IRExpression.IRIntrinsic.Atan2 or IRExpression.IRIntrinsic.Normalize or IRExpression.IRIntrinsic.Length
+            or IRExpression.IRIntrinsic.Distance or IRExpression.IRIntrinsic.Reflect or IRExpression.IRIntrinsic.Refract
+            or IRExpression.IRIntrinsic.Cross or IRExpression.IRIntrinsic.Dot or IRExpression.IRIntrinsic.Lerp
+            or IRExpression.IRIntrinsic.Fmod or IRExpression.IRIntrinsic.DerivativeX or IRExpression.IRIntrinsic.DerivativeY
+            or IRExpression.IRIntrinsic.DerivativeXCoarse or IRExpression.IRIntrinsic.DerivativeXFine
+            or IRExpression.IRIntrinsic.DerivativeYCoarse or IRExpression.IRIntrinsic.DerivativeYFine;
+
         private void BuildUnaryIntrinsic(IRProgram program, Instruction instruction, IRExpression.IRIntrinsic intrinsic)
         {
             BuildUnaryIntrinsic(program, instruction, intrinsic, BuildExpression);
@@ -590,6 +602,7 @@ public partial class IRBuilder
                 new IRExpression.IntrinsicExpression
                 {
                     Intrinsic = intrinsic,
+                    FloatOperands = IsFloatMathIntrinsic(intrinsic) && buildOperand == (Func<Operand, IRExpression>)BuildExpression,
                     Arguments = { buildOperand(instruction.Operands[1]) }
                 };
 
@@ -602,6 +615,7 @@ public partial class IRBuilder
                 new IRExpression.IntrinsicExpression
                 {
                     Intrinsic = intrinsic,
+                    FloatOperands = IsFloatMathIntrinsic(intrinsic),
                     Arguments =
                     {
                         BuildExpression(instruction.Operands[1]),
@@ -618,6 +632,7 @@ public partial class IRBuilder
                 new IRExpression.IntrinsicExpression
                 {
                     Intrinsic = intrinsic,
+                    FloatOperands = IsFloatMathIntrinsic(intrinsic),
                     Arguments =
                     {
                         BuildExpression(instruction.Operands[1]),
@@ -643,6 +658,7 @@ public partial class IRBuilder
                 expression = new IRExpression.IntrinsicExpression
                 {
                     Intrinsic = IRExpression.IRIntrinsic.Clamp01,
+                    FloatOperands = true,
                     Arguments = { expression }
                 };
             }
@@ -683,6 +699,7 @@ public partial class IRBuilder
                 new IRExpression.BinaryExpression
                 {
                     Operation = operation,
+                    FloatOperands = buildOperand == (Func<Operand, IRExpression>)BuildExpression,
                     Left = buildOperand(instruction.Operands[1]),
                     Right = buildOperand(instruction.Operands[2])
                 };
@@ -702,6 +719,7 @@ public partial class IRBuilder
                 new IRExpression.IntrinsicExpression
                 {
                     Intrinsic = intrinsic,
+                    FloatOperands = IsFloatMathIntrinsic(intrinsic) && buildOperand == (Func<Operand, IRExpression>)BuildExpression,
                     Arguments =
                     {
                         buildOperand(instruction.Operands[1]),
@@ -725,13 +743,32 @@ public partial class IRBuilder
         {
             IRExpression left = buildOperand(instruction.Operands[swap ? 2 : 1]);
             IRExpression right = buildOperand(instruction.Operands[swap ? 1 : 2]);
-
-            Emit(program, instruction, new IRExpression.BinaryExpression
+            Func<Operand, IRExpression> signedBuilder = BuildIntExpression;
+            Func<Operand, IRExpression> unsignedBuilder = BuildUIntExpression;
+            Func<Operand, IRExpression> doubleBuilder = BuildDoubleExpression;
+            // Double comparisons keep the legacy path for now: their lane
+            // packing differs from 32-bit comparisons.
+            if (buildOperand == doubleBuilder)
             {
-                Operation = operation,
-                Left = left,
-                Right = right
-            });
+                Emit(program, instruction, new IRExpression.BinaryExpression
+                { Operation = operation, Left = left, Right = right });
+                return;
+            }
+            var mask = (buildOperand == signedBuilder, buildOperand == unsignedBuilder, operation) switch
+            {
+                (false, false, IRExpression.BinaryOperation.Equal) => IRExpression.IRIntrinsic.FloatEqualMask,
+                (false, false, IRExpression.BinaryOperation.NotEqual) => IRExpression.IRIntrinsic.FloatNotEqualMask,
+                (false, false, IRExpression.BinaryOperation.GreaterEqual) => IRExpression.IRIntrinsic.FloatGreaterEqualMask,
+                (false, false, IRExpression.BinaryOperation.LessThan) => IRExpression.IRIntrinsic.FloatLessThanMask,
+                (true, false, IRExpression.BinaryOperation.Equal) => IRExpression.IRIntrinsic.SignedEqualMask,
+                (true, false, IRExpression.BinaryOperation.NotEqual) => IRExpression.IRIntrinsic.SignedNotEqualMask,
+                (true, false, IRExpression.BinaryOperation.GreaterEqual) => IRExpression.IRIntrinsic.SignedGreaterEqualMask,
+                (true, false, IRExpression.BinaryOperation.LessThan) => IRExpression.IRIntrinsic.SignedLessThanMask,
+                (false, true, IRExpression.BinaryOperation.GreaterEqual) => IRExpression.IRIntrinsic.UnsignedGreaterEqualMask,
+                (false, true, IRExpression.BinaryOperation.LessThan) => IRExpression.IRIntrinsic.UnsignedLessThanMask,
+                _ => throw new InvalidOperationException("Unsupported comparison mask opcode"),
+            };
+            Emit(program, instruction, IntegerNode(mask, left, right));
         }
 
         // Backs ftoi/ftou/itof/utof and any other single-argument type cast.
@@ -769,6 +806,7 @@ public partial class IRBuilder
             IRExpression expression =
                 new IRExpression.FusedMultiplyAddExpression
                 {
+                    FloatOperands = buildOperand == (Func<Operand, IRExpression>)BuildExpression,
                     A = buildOperand(instruction.Operands[1]),
                     B = buildOperand(instruction.Operands[2]),
                     C = buildOperand(instruction.Operands[3])

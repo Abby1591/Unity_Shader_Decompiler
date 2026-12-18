@@ -18,6 +18,10 @@ Shader "Corpus/19 Hull Domain"
             ZWrite On
             HLSLPROGRAM
             #pragma target 5.0
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma hull hull
+            #pragma domain domain
             cbuffer _GlobalsCB_b0
             {
                 float4 _MainTex_ST : packoffset(c2);
@@ -96,7 +100,6 @@ Shader "Corpus/19 Hull Domain"
                 float edges[3] : SV_TessFactor;
                 float inside : SV_InsideTessFactor;
             };
-            #pragma vertex vert
             program1Output vert(program1Input i)
             {
                 program1Output o = (program1Output)0;
@@ -105,18 +108,19 @@ Shader "Corpus/19 Hull Domain"
                 o.texcoord0.xy = (i.texcoord0.xyxx).xy;
                 return o;
             }
-            #pragma fragment frag
             program3Output frag(program3Input i)
             {
                 program3Output o = (program3Output)0;
-                float4 r0_xyzw_3 = ((rsqrt(dot(i.texcoord0.xyzx, i.texcoord0.xyzx))).xxxx * i.texcoord0.xyzx);
+                float4 r0_xyzw_3 = ((rsqrt(dot(i.texcoord0.xyz, i.texcoord0.xyz))).xxxx * i.texcoord0.xyzx);
                 float r0_x_3 = r0_xyzw_3.x;
                 float r0_y_1 = r0_xyzw_3.y;
                 float r0_z_1 = r0_xyzw_3.z;
-                float3 lightDir_xyz_1 = normalize(_WorldSpaceLightPos0);
+                float r0_w_1 = dot(_WorldSpaceLightPos0.xyz, _WorldSpaceLightPos0.xyz);
+                float r0_w_2 = rsqrt(r0_w_1);
+                float3 lightDir_xyz_1 = ((r0_w_2.xxxx * _WorldSpaceLightPos0.xyzx)).xyz;
                 float4 r1_xyzw_2 = _MainTex.Sample(sampler_MainTex, (i.texcoord1.xyxx).xy);
                 float4 r1_xyzw_3 = (r1_xyzw_2 * _Color);
-                o.sv_Target0.xyz = (((mad(saturate(dot(float4(r0_x_3, r0_y_1, r0_z_1, r0_x_3), lightDir_xyz_1.xyzx)), 0.5, 0.5)).xxxx * r1_xyzw_3.xyzx)).xyz;
+                o.sv_Target0.xyz = (((mad(saturate(dot((float4(r0_x_3, r0_y_1, r0_z_1, r0_x_3)).xyz, lightDir_xyz_1.xyz)), 0.5, 0.5)).xxxx * r1_xyzw_3.xyzx)).xyz;
                 o.sv_Target0.w = r1_xyzw_3.w;
                 return o;
             }
@@ -131,7 +135,6 @@ Shader "Corpus/19 Hull Domain"
                 }
                 return o;
             }
-            #pragma hull hull
             [domain("tri")]
             [partitioning("fractional_odd")]
             [outputtopology("triangle_cw")]
@@ -145,7 +148,6 @@ Shader "Corpus/19 Hull Domain"
                 o.texcoord0 = patch[id].texcoord0;
                 return o;
             }
-            #pragma domain domain
             [domain("tri")]
             program7Output domain(program7PatchConstant CONST, OutputPatch<program7Input, 3> patch, float3 bary : SV_DomainLocation)
             {
@@ -155,7 +157,9 @@ Shader "Corpus/19 Hull Domain"
                 float r0_w_1 = mad(r0_xyz_3.x, 8, _WorldSpaceLightPos0.y);
                 float r0_w_2 = sin(r0_w_1);
                 float3 r1_xyz_3 = (mad(patch[2].normal0.xyzx, bary.zzzz, (mad(patch[0].normal0.xyzx, bary.xxxx, (r0_xyz_1).xyzx)).xyzx)).xyz;
-                float3 r1_xyz_4 = normalize(r1_xyz_3);
+                float r1_w_1 = dot(r1_xyz_3.xyz, r1_xyz_3.xyz);
+                float r1_w_2 = rsqrt(r1_w_1);
+                float3 r1_xyz_4 = ((r1_w_2.xxxx * r1_xyz_3.xyzx)).xyz;
                 float3 r0_xyz_4 = (mad(((r0_w_2.xxxx * r1_xyz_4.xyzx)).xyzx, _Displacement.xxxx, r0_xyz_3.xyzx)).xyz;
                 float4 r2_xyzw_2 = (r0_xyz_4.yyyy * unity_ObjectToWorld[1]);
                 float4 r2_xyzw_3 = mad(unity_ObjectToWorld[0], r0_xyz_4.xxxx, r2_xyzw_2);
@@ -165,10 +169,10 @@ Shader "Corpus/19 Hull Domain"
                 float4 r2_xyzw_5 = mad(unity_MatrixVP[0], r0_xyzw_6.xxxx, r2_xyzw_4);
                 float4 r2_xyzw_6 = mad(unity_MatrixVP[2], r0_xyzw_6.zzzz, r2_xyzw_5);
                 o.sv_Position0.xyzw = mad(unity_MatrixVP[3], r0_xyzw_6.wwww, r2_xyzw_6);
-                float r0_x_7 = dot(r1_xyz_4.xyzx, unity_WorldToObject[0].xyzx);
-                float r0_y_7 = dot(r1_xyz_4.xyzx, unity_WorldToObject[1].xyzx);
-                float r0_z_7 = dot(r1_xyz_4.xyzx, unity_WorldToObject[2].xyzx);
-                float r0_w_5 = dot(float4(r0_x_7, r0_y_7, r0_z_7, r0_x_7), float4(r0_x_7, r0_y_7, r0_z_7, r0_x_7));
+                float r0_x_7 = dot(r1_xyz_4.xyz, unity_WorldToObject[0].xyz);
+                float r0_y_7 = dot(r1_xyz_4.xyz, unity_WorldToObject[1].xyz);
+                float r0_z_7 = dot(r1_xyz_4.xyz, unity_WorldToObject[2].xyz);
+                float r0_w_5 = dot((float4(r0_x_7, r0_y_7, r0_z_7, r0_x_7)).xyz, (float4(r0_x_7, r0_y_7, r0_z_7, r0_x_7)).xyz);
                 float r0_w_6 = rsqrt(r0_w_5);
                 o.texcoord0.xyz = ((r0_w_6.xxxx * float4(r0_x_7, r0_y_7, r0_z_7, r0_x_7))).xyz;
                 o.texcoord1.xy = (mad((mad(patch[2].texcoord0.xyxx, bary.zzzz, (mad(patch[0].texcoord0.xyxx, bary.xxxx, ((bary.yyyy * patch[1].texcoord0.xyxx)).xyxx)).xyxx)).xyxx, _MainTex_ST.xyxx, _MainTex_ST.zwzz)).xy;

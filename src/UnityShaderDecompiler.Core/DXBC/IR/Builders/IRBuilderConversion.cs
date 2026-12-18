@@ -8,10 +8,10 @@ public partial class IRBuilder
     // Conversions
     // ============================================================
 
-    private void BuildFtoi(IRProgram program, Instruction instruction) => BuildCast(program, instruction, IRExpression.IRIntrinsic.CastInt, BuildExpression);
-    private void BuildFtou(IRProgram program, Instruction instruction) => BuildCast(program, instruction, IRExpression.IRIntrinsic.CastUInt, BuildExpression);
-    private void BuildItof(IRProgram program, Instruction instruction) => BuildCast(program, instruction, IRExpression.IRIntrinsic.CastFloat, BuildIntExpression);
-    private void BuildUtof(IRProgram program, Instruction instruction) => BuildCast(program, instruction, IRExpression.IRIntrinsic.CastFloat, BuildUIntExpression);
+    private void BuildFtoi(IRProgram program, Instruction instruction) => BuildCast(program, instruction, IRExpression.IRIntrinsic.FloatToSigned, BuildExpression);
+    private void BuildFtou(IRProgram program, Instruction instruction) => BuildCast(program, instruction, IRExpression.IRIntrinsic.FloatToUnsigned, BuildExpression);
+    private void BuildItof(IRProgram program, Instruction instruction) => BuildCast(program, instruction, IRExpression.IRIntrinsic.SignedToFloat, BuildIntExpression);
+    private void BuildUtof(IRProgram program, Instruction instruction) => BuildCast(program, instruction, IRExpression.IRIntrinsic.UnsignedToFloat, BuildUIntExpression);
 
     // ============================================================
     // Half-precision packing

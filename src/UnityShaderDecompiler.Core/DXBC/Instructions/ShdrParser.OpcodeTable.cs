@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 using UnityShaderDecompiler.Core.DXBC.IR;
 
 namespace UnityShaderDecompiler.Core.DXBC.Instructions;
@@ -106,6 +107,8 @@ public partial class ShdrParser
         { 96, new() { Opcode = Opcode.DclInputSVG, Name = "dcl_input_sgv", OperandCount = 1 } },
         { 97, new() { Opcode = Opcode.DclInputSIV, Name = "dcl_input_siv", OperandCount = 1 } },
         { 98, new() { Opcode = Opcode.DclInputPS, Name = "dcl_input_ps", OperandCount = 1 } },
+        { 99, new() { Opcode = Opcode.DclInputPSSGV, Name = "dcl_input_ps_sgv", OperandCount = 1 } },
+        { 100, new() { Opcode = Opcode.DclInputPSSIV, Name = "dcl_input_ps_siv", OperandCount = 1 } },
         { 101, new() { Opcode = Opcode.DclOutput, Name = "dcl_output", OperandCount = 1 } },
         { 103, new() { Opcode = Opcode.DclOutputSIV, Name = "dcl_output_siv", OperandCount = 1 } },
         { 104, new() { Opcode = Opcode.DclTemps, Name = "dcl_temps", OperandCount = 0 } },
@@ -115,6 +118,7 @@ public partial class ShdrParser
         { 109, new() { Opcode = Opcode.Gather4, Name = "gather4", OperandCount = 4 } },
         { 110, new() { Opcode = Opcode.SamplePos, Name = "sample_pos", OperandCount = 3 } },
         { 111, new() { Opcode = Opcode.SampleInfo, Name = "sample_info", OperandCount = 2 } },
+        { 113, new() { Opcode = Opcode.HSDecls, Name = "hs_decls", OperandCount = 0 } },
         { 114, new() { Opcode = Opcode.HSControlPointPhase, Name = "hs_control_point_phase", OperandCount = 0 } },
         { 115, new() { Opcode = Opcode.HSForkPhase, Name = "hs_fork_phase", OperandCount = 0 } },
         { 116, new() { Opcode = Opcode.HSJoinPhase, Name = "hs_join_phase", OperandCount = 0 } },
@@ -162,8 +166,8 @@ public partial class ShdrParser
         { 160, new() { Opcode = Opcode.DclTGSMStructured, Name = "dcl_tgsm_structured", OperandCount = 1 } },
         { 161, new() { Opcode = Opcode.DclResourceRaw, Name = "dcl_resource_raw", OperandCount = 1 } },
         { 162, new() { Opcode = Opcode.DclResourceStructured, Name = "dcl_resource_structured", OperandCount = 1 } },
-        { 163, new() { Opcode = Opcode.LdUAVTyped, Name = "ld_uav_typed", OperandCount = 2 } },
-        { 164, new() { Opcode = Opcode.StoreUAV, Name = "store_uav_typed", OperandCount = 2 } },
+        { 163, new() { Opcode = Opcode.LdUAVTyped, Name = "ld_uav_typed", OperandCount = 3 } },
+        { 164, new() { Opcode = Opcode.StoreUAV, Name = "store_uav_typed", OperandCount = 3 } },
         { 165, new() { Opcode = Opcode.LdRaw, Name = "ld_raw", OperandCount = 3 } },
         { 166, new() { Opcode = Opcode.StoreRaw, Name = "store_raw", OperandCount = 3 } },
         { 167, new() { Opcode = Opcode.LdStructured, Name = "ld_structured", OperandCount = 4 } },

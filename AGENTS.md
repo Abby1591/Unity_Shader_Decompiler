@@ -7,16 +7,20 @@ Two-stage shader decompiler: Python extracts blobs from AssetStudio/AssetRipper 
 ### Stage 0 — extract blob (Python, requires `lz4`)
 ```bash
 pip install lz4
-python Extract.py shaders_json/Corpus_01 Properties.json
+python Extract.py "shaders_json/Corpus_01 Properties.json"
 ```
-Writes `Output/<Name>/{blob.bin, metadata.json, dummy.shader}`.
+Writes `Output/<Name>/{blob.bin, metadata.json, dummy.shader}` (dummy optional).
+D3D11 segments are flattened; available program-local parameter records and
+resource bindings are added to the metadata. See
+[docs/unity-2021-recovery.md](docs/unity-2021-recovery.md) for the formats,
+limitations and a complete exact-variant walkthrough.
 
 ### Stage 1+ — decompile (C#)
 ```bash
 cd "src/UnityShaderDecompiler.Cli"
 dotnet restore "UnityShaderDecompiler.Cli.csproj"
 dotnet build "UnityShaderDecompiler.Cli.csproj" -c Release
-dotnet run --project "UnityShaderDecompiler.Cli.csproj" -- ../../Output/Corpus_01 Properties
+dotnet run --project "UnityShaderDecompiler.Cli.csproj" -- "../../Output/Corpus_01 Properties"
 ```
 Output goes to `src/UnityShaderDecompiler.Cli/Output/<Name>.shader`. With no
 arguments the CLI looks for `Output/Corpus_01 Properties` in the working directory, then
@@ -34,6 +38,27 @@ dotnet test UnityShaderDecompiler.sln --filter "Category=D3D"
 ```
 The suite lives in `tests/UnityShaderDecompiler.Tests` and uses checked-in fixtures under `tests/Fixtures/` (blob.bin + metadata.json), so it needs no Python or network access. It ports the old spec vectors into individual xUnit cases and covers the whole in-process pipeline via `UnityShaderDecompiler.Core.Decompiler`.
 
+### Regression tests (Python, self-contained)
+```bash
+python -m pip install lz4
+python -m unittest discover -s tests -p "test_*.py"
+```
+Run from the repository root. Covers export schemas, multi-segment extraction,
+parameter records, resource bindings, variant inventory/planning and exact
+handoff validation. CI has a separate Python job for these tests.
+
+### Experimental exact variants
+```bash
+python Extract.py "shaders_json/Corpus_01 Properties.json"
+python tools/prepare_exact_variants.py "shaders_json/Corpus_01 Properties.json" "Output/Corpus_01 Properties/blob.bin" --out "Output/Corpus_01 Properties/exact.json"
+dotnet run -c Release --project "src/UnityShaderDecompiler.Cli/UnityShaderDecompiler.Cli.csproj" -- "Output/Corpus_01 Properties" --compact-log --exact-variant-plan "Output/Corpus_01 Properties/exact.json" --exact-variant-probe 0
+```
+The Python generator emits schema 1 (exact VS/PS pairs). The C# loader also
+accepts constrained experimental schemas 2–5. Keep the blob and metadata
+file unchanged after planning. Unknown keyword states deliberately fail
+rather than defaulting to another case. Ordinals are per pass.
+Use `--exact-variant-full-scan` to compare against full materialization.
+
 ### Golden tests (Python, end-to-end)
 ```bash
 python tests/e2e/test_corpus_shaders.py
@@ -47,7 +72,7 @@ Requires the C# binary to be built first (`dotnet build`). Defaults to
 ### Faithfulness tests (C# + Python)
 ```bash
 # Single shader folder:
-dotnet run --project "src/UnityShaderDecompiler.Cli/UnityShaderDecompiler.Cli.csproj" -- --faithfulness-test ../Output/Corpus_01 Properties
+dotnet run --project "src/UnityShaderDecompiler.Cli/UnityShaderDecompiler.Cli.csproj" -- --faithfulness-test "Output/Corpus_01 Properties"
 
 # All shaders in Output/:
 python tests/e2e/test_faithfulness.py --parser "src/UnityShaderDecompiler.Cli/bin/Debug/net10.0/Shader Decompiler.exe"
@@ -74,6 +99,8 @@ as Float), and surface-shader pass expansion. Defaults to the Debug parser;
 pass `--parser` to override.
 
 ### Verification/analysis modes (C# CLI flags, run after build)
+- `--compact-log` — skip large routine dumps, retain diagnostics
+- `--exact-variant-plan <file>`, `--exact-variant-probe <N>`, `--exact-variant-full-scan` — opt-in plan validation and emission
 - `--run-spec-tests` — offline spec vectors (no D3D needed)
 - `--verify-signatures [dir]` — ISGN vs d3dcompiler cross-check (Windows)
 - `--strip-survivors` — D3DStripShader chunk analysis (Windows)
@@ -98,3 +125,16 @@ pass `--parser` to override.
 - The Python runners auto-detect a `dotnet` install with a net10.0 runtime (explicit `DOTNET`, then PATH, then `~/.dotnet`), so they work locally and in CI without a hard-coded user path.
 - Test fixtures are deliberately checked in under `tests/Fixtures/`; regenerate one with `python Extract.py shaders_json/<name>.json --out-dir Output` and copy the folder.
 - `test_faithfulness.py` treats a decompiler crash or a missing `Result:` line as a hard failure (never a skip).
+
+## Recovery invariants
+
+- Match resource bindings and cbuffer layouts to the relevant pass, stage and
+  serialized program. Resource extents are not resource counts. Never infer
+  binding slots from property order or undocumented names.
+- Preserve exact integer/word domains, offsets, masks, and control flow.
+  Add focused regression tests alongside changes to the IR or HLSL emitter.
+- Do not silently substitute ambiguous states or claim GPU equivalence from
+  signature equality. Exact-plan modes intentionally limit admissible states.
+- Keep generated outputs under ignored paths, and do not commit private game
+  assets, raw recovered shaders, or unrelated recovery artifacts. Review any
+  golden changes against source/metadata/instruction evidence.

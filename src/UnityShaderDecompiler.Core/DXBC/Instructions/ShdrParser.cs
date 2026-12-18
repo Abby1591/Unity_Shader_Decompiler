@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 using UnityShaderDecompiler.Core.DXBC.IR;
 
 namespace UnityShaderDecompiler.Core.DXBC.Instructions;
@@ -159,6 +160,8 @@ private OpcodeInfo DecodeOpcode(uint opcode)
             Opcode.DclResource => false,
             Opcode.DclInput => false,
             Opcode.DclInputPS => false,
+            Opcode.DclInputPSSGV => false,
+            Opcode.DclInputPSSIV => false,
             Opcode.DclInputSVG => false,
             Opcode.DclInputSIV => false,
             Opcode.DclOutput => false,
@@ -493,7 +496,57 @@ private RegisterType DecodeRegisterType(uint type)
         };
     }
 
-    public void Parse(byte[] data)
+    private void ScanInstructionFrames(BinaryReader reader, long end)
+    {
+        if (end < 8 || (end & 3) != 0)
+            throw new InvalidDataException("Invalid DXBC shader token stream length.");
+        while (reader.BaseStream.Position < end)
+        {
+            long start = reader.BaseStream.Position;
+            uint token = reader.ReadUInt32();
+            uint opcode = token & 0x7FF;
+            uint length;
+            if (opcode == 53) // CUSTOMDATA has a separate length DWORD.
+            {
+                if (end - start < 8)
+                    throw new InvalidDataException("Truncated DXBC custom-data header.");
+                length = reader.ReadUInt32();
+                if (length < 2)
+                    throw new InvalidDataException("Invalid DXBC custom-data length.");
+            }
+            else
+            {
+                length = (token >> 24) & 0x7F;
+                if (length == 0)
+                    throw new InvalidDataException($"Invalid instruction at DWORD {start / 4}");
+            }
+            long next = start + (long)length * 4;
+            if (next > end)
+                throw new InvalidDataException($"DXBC instruction at DWORD {start / 4} extends past shader end.");
+            if (opcode != 53)
+            {
+                if (!OpcodeTable.TryGetValue(opcode, out var info) || info.Opcode == Opcode.Unknown)
+                    Warnings.Add($"Warning: Unknown opcode {opcode} at DWORD {start / 4}. Skipping {length} DWORDs.");
+                // Extended opcode chains must fit within this instruction.
+                uint extension = token;
+                while ((extension & 0x80000000) != 0)
+                {
+                    if (reader.BaseStream.Position >= next)
+                        throw new InvalidDataException("Truncated DXBC extended opcode chain.");
+                    extension = reader.ReadUInt32();
+                }
+            }
+            reader.BaseStream.Position = next;
+        }
+    }
+
+    public void Parse(byte[] data) => ParseCore(data, inventoryOnly: false);
+
+    // For unselected exact-plan candidates: check the token stream framing,
+    // but do not allocate Instruction/Operand graphs. Not an operand decoder.
+    internal void ParseInventory(byte[] data) => ParseCore(data, inventoryOnly: true);
+
+    private void ParseCore(byte[] data, bool inventoryOnly)
     {
         using var stream = new MemoryStream(data);
         using var reader = new BinaryReader(stream);
@@ -519,6 +572,12 @@ private RegisterType DecodeRegisterType(uint type)
         if (declaredEndByte != reader.BaseStream.Length)
         {
             Warnings.Add($"Declared shader size ({DeclaredDwordCount} DWORDs) does not match chunk data length ({reader.BaseStream.Length / 4} DWORDs).");
+        }
+
+        if (inventoryOnly)
+        {
+            ScanInstructionFrames(reader, parseEndByte);
+            return;
         }
 
         while (reader.BaseStream.Position < parseEndByte)
@@ -621,9 +680,9 @@ private RegisterType DecodeRegisterType(uint type)
                 while ((ext & 0x80000000) != 0);
             }
 
-            if (opcodeValue == 88) // dcl_resource
+            if (opcodeValue is 88 or 156) // dcl_resource / dcl_uav_typed
             {
-                uint resourceDim = (token >> 11) & 0xF;
+                uint resourceDim = (token >> 11) & 0x1F;
                 instruction.ExtraData.Add(resourceDim);
                 instruction.DeclaredResourceDimension = resourceDim.ToResourceDimension();
             }
@@ -637,7 +696,7 @@ private RegisterType DecodeRegisterType(uint type)
                 uint indexType = (token >> 11) & 0x1;
                 instruction.ExtraData.Add(indexType);
             }
-            else if (opcodeValue == 98) // dcl_input_ps: interpolation mode, bits 11-14
+            else if (opcodeValue == 98 || opcodeValue == 100) // pixel input interpolation mode, bits 11-14
             {
                 instruction.Interpolation = (InterpolationMode)((token >> 11) & 0xF);
             }
@@ -668,7 +727,7 @@ private RegisterType DecodeRegisterType(uint type)
                 }
             }
             
-            if (opcodeValue == 88)
+            if (opcodeValue is 88 or 156)
             {
                 uint returnType = reader.ReadUInt32();
                 instruction.ExtraData.Add(returnType);
@@ -689,6 +748,8 @@ private RegisterType DecodeRegisterType(uint type)
                 //----------------------------------------------------------
                 case 96:
                 case 97:
+                case 99:
+                case 100:
                     instruction.ExtraData.Add(reader.ReadUInt32()); // system-value semantic
                     break;
 

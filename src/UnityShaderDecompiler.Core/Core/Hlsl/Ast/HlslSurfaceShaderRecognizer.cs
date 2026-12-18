@@ -595,23 +595,38 @@ public static class HlslSurfaceShaderRecognizer
 
     // -- helpers ----------------------------------------------------------
 
-    // Yields the text of every `#pragma fragment frag` function up to the
-    // next ENDHLSL, so feature detection runs once per pass.
-    private static IEnumerable<string> FragmentRegions(string text)
+    // Entry pragmas are pass-wide (02D.6), not adjacent to each function.
+    // Walk the actual generated fragment functions, including variant bodies.
+    // The pretty printer emits each entry signature and its braces on separate
+    // lines at the same indentation. Do not mix vertex code or declarations
+    // into the fragment feature heuristics.
+    internal static IEnumerable<string> FragmentRegions(string text)
     {
         string[] lines = text.Split('\n');
+        bool inProgram = false;
         for (int i = 0; i < lines.Length; i++)
         {
-            if (!lines[i].Contains("#pragma fragment frag"))
-                continue;
+            string line = lines[i].Trim();
+            if (line == "HLSLPROGRAM") { inProgram = true; continue; }
+            if (line == "ENDHLSL") { inProgram = false; continue; }
+            if (!inProgram || !Regex.IsMatch(line, @"^\w+ frag\([^)]*\)$")) continue;
+            if (i + 1 >= lines.Length || lines[i + 1].Trim() != "{") continue;
+            string opening = lines[i + 1].TrimEnd('\r', ' ', '\t');
+            string closing = opening[..^1] + "}";
             var sb = new StringBuilder();
-            for (int j = i + 1; j < lines.Length; j++)
+            for (int j = i + 2; j < lines.Length; j++)
             {
-                if (lines[j].Contains("ENDHLSL"))
+                string candidate = lines[j].TrimEnd('\r', ' ', '\t');
+                if (candidate == closing)
+                {
+                    yield return sb.ToString();
+                    i = j;
                     break;
+                }
+                string trimmed = candidate.TrimStart();
+                if (trimmed == "ENDHLSL" || Regex.IsMatch(trimmed, @"^\w+ (?:vert|frag)\([^)]*\)$")) break;
                 sb.AppendLine(lines[j]);
             }
-            yield return sb.ToString();
         }
     }
 

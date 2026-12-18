@@ -30,15 +30,17 @@ public class DxbcFile
         Parse(reader);
     }
 
-    public void Load(byte[] data)
+    public void Load(byte[] data) => Load(data, inventoryOnly: false);
+
+    internal void Load(byte[] data, bool inventoryOnly)
     {
         using var stream = new MemoryStream(data);
         using var reader = new BinaryReader(stream);
 
-        Parse(reader);
+        Parse(reader, inventoryOnly);
     }
 
-    private void Parse(BinaryReader reader)
+    private void Parse(BinaryReader reader, bool inventoryOnly = false)
     {
         string magic = Encoding.ASCII.GetString(reader.ReadBytes(4));
 
@@ -55,18 +57,28 @@ public class DxbcFile
         TotalLength = reader.ReadUInt32();
         uint chunkCount = reader.ReadUInt32();
 
+        // Reject impossible tables before allocating. Trailing bytes after the
+        // declared container are permitted (Unity may supply padding).
+        if (TotalLength > reader.BaseStream.Length || TotalLength < 32 ||
+            32UL + 4UL * chunkCount > TotalLength)
+            throw new InvalidDataException("Invalid DXBC container length or chunk table.");
+
         uint[] offsets = new uint[chunkCount];
 
         for (int i = 0; i < chunkCount; i++)
             offsets[i] = reader.ReadUInt32();
 
         foreach (uint offset in offsets)
-            ReadChunk(reader, offset);
+        {
+            if (offset < 32UL + 4UL * chunkCount)
+                throw new InvalidDataException("DXBC chunk overlaps container table.");
+            ReadChunk(reader, offset, inventoryOnly);
+        }
     }
 
-    private void ReadChunk(BinaryReader reader, uint offset)
+    private void ReadChunk(BinaryReader reader, uint offset, bool inventoryOnly)
     {
-        if (offset >= TotalLength)
+        if ((ulong)offset + 8 > TotalLength)
         {
             throw new InvalidDataException($"Chunk offset {offset} is outside the DXBC container.");
         }
@@ -92,6 +104,8 @@ public class DxbcFile
 
         long dataStart = reader.BaseStream.Position;
         chunk.Data = reader.ReadBytes((int)chunk.Size);
+        if ((uint)chunk.Data.Length != chunk.Size)
+            throw new InvalidDataException($"Chunk {chunk.Name} is truncated.");
         Chunks.Add(chunk);
 
         if (chunk.Name == FourCC.ISGN)
@@ -156,7 +170,10 @@ public class DxbcFile
             ShaderChunkType = chunk.Name;
 
             Shader = new ShdrParser();
-            Shader.Parse(chunk.Data);
+            if (inventoryOnly)
+                Shader.ParseInventory(chunk.Data);
+            else
+                Shader.Parse(chunk.Data);
         }
         else
         {

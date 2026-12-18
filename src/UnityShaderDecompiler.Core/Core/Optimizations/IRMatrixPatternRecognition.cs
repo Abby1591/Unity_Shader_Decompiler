@@ -78,7 +78,7 @@ public static class IRMatrixPatternRecognition
                 break;
             }
 
-            if (dest.Component != count)
+            if (dot.Components != 4 || dest.Component != count)
                 break;
 
             (IRRegister? rowFromLeft, IRExpression? vectorFromRight) = AsRowVector(dot.Left, dot.Right);
