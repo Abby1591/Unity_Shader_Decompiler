@@ -133,9 +133,14 @@ public static partial class HlslPrettyPrinter
                 break;
 
             case HlslMemoryStoreStatement ms:
+                if (TryPrintScalarStructuredStore(sb, ms, pad, ctx)) break;
                 sb.Append(pad).Append(RenderRegisterRead(ms.Resource, ctx))
                   .Append('[').Append(RenderExpression(ms.Address, ctx)).Append("] = ")
                   .Append(RenderExpression(ms.Value, ctx)).Append(";\n");
+                break;
+
+            case HlslRawStatement { Source: IRStatement.IRAtomicOp atomic }:
+                PrintAtomic(sb, atomic, pad, ctx);
                 break;
 
             case HlslRawStatement raw:
@@ -1173,6 +1178,7 @@ public static partial class HlslPrettyPrinter
         {
             HlslAssignmentStatement a => new[] { a.Destination },
             HlslMultiAssignmentStatement ma => ma.Destinations.Where(d => d is not null).Cast<IRRegister>(),
+            HlslRawStatement { Source: IRStatement.IRAtomicOp { ResultDestination: { RegisterType: RegisterType.Temp } d } } => new[] { d },
             _ => Array.Empty<IRRegister>(),
         };
 

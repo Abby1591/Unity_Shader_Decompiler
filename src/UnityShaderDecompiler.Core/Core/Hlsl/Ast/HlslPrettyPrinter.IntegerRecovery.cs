@@ -122,6 +122,23 @@ public static partial class HlslPrettyPrinter
                         foreach (var pair in m.Destinations.Zip(m.Expressions))
                             if (pair.First is { } d) Add(d, pair.Second);
                         break;
+                    case HlslRawStatement { Source: IRStatement.IRAtomicOp { ResultDestination: { RegisterType: RegisterType.Temp } atomicDest } atomic }:
+                    {
+                        // The marker is for the type pre-pass only; the actual value
+                        // is emitted by the side-effecting atomic statement.
+                        var atomicType = AtomicResultType(atomic, ctx);
+                        Add(atomicDest, new IRExpression.ConstantExpression
+                        {
+                            Kind = atomicType switch
+                            {
+                                IRValueType.UInt => IRExpression.ConstantExpression.ConstantKind.UInt,
+                                IRValueType.Int => IRExpression.ConstantExpression.ConstantKind.Int,
+                                _ => IRExpression.ConstantExpression.ConstantKind.Float,
+                            },
+                            RawValues = [0u],
+                        });
+                        break;
+                    }
                     case HlslIfStatement i:
                         Visit(i.Then); if (i.Else is not null) Visit(i.Else); break;
                     case HlslLoopStatement l: Visit(l.Body); break;

@@ -167,6 +167,8 @@ public static class HlslFuseTemps
                 break;
 
             case HlslRawStatement raw:
+                foreach (IRRegister r in raw.Source.Defines)
+                    RecordDef(r, defCounts);
                 foreach (IRRegister r in raw.Source.Uses)
                     RecordUse(r, node: null, raw: true, stmt, block, index, uses);
                 break;

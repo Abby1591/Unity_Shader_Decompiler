@@ -834,6 +834,8 @@ public static partial class HlslPrettyPrinter
         // names like "sampler_linear_clamp" instead of bare "s0").
         public Dictionary<int, string> SamplerNameBySlot { get; } = new();
         public Dictionary<int, string> UavNameBySlot { get; } = new();
+        public Dictionary<int, HlslResourceNode> UavResourceBySlot { get; } = new();
+        public int AtomicSequence { get; set; }
         public Dictionary<int, string> CbufferFallbackNames { get; } = new();
 
         // Texture variable name by register slot — used so RenderRegisterRead
@@ -967,7 +969,10 @@ public static partial class HlslPrettyPrinter
                 if (res.Kind == HlslResourceKind.Sampler)
                     ctx.SamplerNameBySlot[(int)res.Slot] = res.Name;
                 if (res.Kind == HlslResourceKind.Uav)
+                {
                     ctx.UavNameBySlot[(int)res.Slot] = res.Name;
+                    ctx.UavResourceBySlot[(int)res.Slot] = res;
+                }
             }
 
         if (fn.OutputStruct is not null)
