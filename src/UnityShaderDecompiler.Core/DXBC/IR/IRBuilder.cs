@@ -487,55 +487,57 @@ public partial class IRBuilder
         }
     }
 
-    private IRExpression BuildExpression(Operand operand)
+    private IRExpression BuildExpression(Operand operand) =>
+        BuildWordOperand(operand, IRExpression.ConstantExpression.ConstantKind.Float);
+
+    private IRExpression BuildIntExpression(Operand operand) =>
+        BuildWordOperand(operand, IRExpression.ConstantExpression.ConstantKind.Int);
+
+    private IRExpression BuildUIntExpression(Operand operand) =>
+        BuildWordOperand(operand, IRExpression.ConstantExpression.ConstantKind.UInt);
+
+    // Recovery 02D.3: an operand modifier belongs to the consuming opcode's
+    // numeric domain, not the current HLSL storage type of the register.
+    // Materialize it as typed IR before SSA and optimization. In particular,
+    // iadd r0, r1, -r2 is NOT an integer view of a floating negation.
+    private IRExpression BuildWordOperand(Operand operand, IRExpression.ConstantExpression.ConstantKind kind)
     {
+        var modifier = operand.Modifier;
+        bool floating = kind == IRExpression.ConstantExpression.ConstantKind.Float;
+        if (!floating && (modifier is ShdrParser.OperandModifier.Abs or ShdrParser.OperandModifier.AbsNeg))
+            throw new InvalidDataException("DXBC abs/absneg source modifier is not valid for a 32-bit integer operand.");
+
         if (operand.RegisterType == RegisterType.Immediate32)
         {
-            return new IRExpression.ConstantExpression
-            {
-                RawValues = operand.Immediate32Values,
-                Kind = IRExpression.ConstantExpression.ConstantKind.Float
-            };
+            uint[] words = operand.Immediate32Values!;
+            // Fold a literal's modifier in its own domain. Never modify the
+            // parser's operand array; the same words may be reused elsewhere.
+            if (modifier != ShdrParser.OperandModifier.None)
+                words = words.Select(bits => floating ? modifier switch
+                {
+                    ShdrParser.OperandModifier.Neg => bits ^ 0x80000000u,
+                    ShdrParser.OperandModifier.Abs => bits & 0x7fffffffu,
+                    ShdrParser.OperandModifier.AbsNeg => bits | 0x80000000u,
+                    _ => bits,
+                } : unchecked(0u - bits)).ToArray();
+            return new IRExpression.ConstantExpression { RawValues = words, Kind = kind };
         }
 
-        return new IRExpression.RegisterExpression
-        {
-            Register = BuildRegister(operand)
-        };
-    }
-
-    private IRExpression BuildIntExpression(Operand operand)
-    {
-        if (operand.RegisterType == RegisterType.Immediate32)
-        {
-            return new IRExpression.ConstantExpression
+        IRRegister register = BuildRegister(operand);
+        register.Modifier = ShdrParser.OperandModifier.None;
+        IRExpression value = new IRExpression.RegisterExpression { Register = register };
+        // Separate the modifier from the storage identity. The intrinsic
+        // survives the generic IR expression rewriter and SSA renaming.
+        if (modifier is ShdrParser.OperandModifier.Abs or ShdrParser.OperandModifier.AbsNeg)
+            value = IntegerNode(IRExpression.IRIntrinsic.FloatAbsBits, value);
+        if (modifier is ShdrParser.OperandModifier.Neg or ShdrParser.OperandModifier.AbsNeg)
+            value = IntegerNode(kind switch
             {
-                RawValues = operand.Immediate32Values!,
-                Kind = IRExpression.ConstantExpression.ConstantKind.Int
-            };
-        }
-
-        return new IRExpression.RegisterExpression
-        {
-            Register = BuildRegister(operand)
-        };
-    }
-
-    private IRExpression BuildUIntExpression(Operand operand)
-    {
-        if (operand.RegisterType == RegisterType.Immediate32)
-        {
-            return new IRExpression.ConstantExpression
-            {
-                RawValues = operand.Immediate32Values!,
-                Kind = IRExpression.ConstantExpression.ConstantKind.UInt
-            };
-        }
-
-        return new IRExpression.RegisterExpression
-        {
-            Register = BuildRegister(operand)
-        };
+                IRExpression.ConstantExpression.ConstantKind.Int => IRExpression.IRIntrinsic.INegBits,
+                IRExpression.ConstantExpression.ConstantKind.UInt => IRExpression.IRIntrinsic.UNegBits,
+                _ => IRExpression.IRIntrinsic.FloatNegBits,
+            }, value);
+        return value;
     }
 
     private IRExpression BuildDoubleExpression(Operand operand)

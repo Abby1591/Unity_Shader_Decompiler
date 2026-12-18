@@ -1487,7 +1487,7 @@ public static partial class HlslPrettyPrinter
         var actual = IntegerExpressionType(value, ctx);
         if (actual == target || (target == IRValueType.Float && actual == IRValueType.Unknown)) return text;
         // Unknown values use the printer's legacy float-backed representation.
-        // Comparison masks and source modifiers need separate recovery passes.
+        // Source modifiers built by BuildWordOperand have their own numeric domain.
         return target switch
         {
             IRValueType.Int => $"asint({text})",
@@ -1536,6 +1536,11 @@ public static partial class HlslPrettyPrinter
             case IRExpression.IRIntrinsic.UMinBits: return $"min({Unsigned(0)}, {Unsigned(1)})";
             case IRExpression.IRIntrinsic.UMaxBits: return $"max({Unsigned(0)}, {Unsigned(1)})";
             case IRExpression.IRIntrinsic.INegBits: return $"(-{Signed(0)})";
+            case IRExpression.IRIntrinsic.UNegBits: return $"(0u - {Unsigned(0)})";
+            case IRExpression.IRIntrinsic.FloatNegBits:
+                return $"(-{RenderNumericBitView(expr.Arguments[0], IRValueType.Float, ctx)})";
+            case IRExpression.IRIntrinsic.FloatAbsBits:
+                return $"abs({RenderNumericBitView(expr.Arguments[0], IRValueType.Float, ctx)})";
             case IRExpression.IRIntrinsic.SignedToFloat: return Convert("float", Signed(0));
             case IRExpression.IRIntrinsic.UnsignedToFloat: return Convert("float", Unsigned(0));
             case IRExpression.IRIntrinsic.FloatToSigned:

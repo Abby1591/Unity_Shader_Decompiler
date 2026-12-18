@@ -341,6 +341,11 @@ public abstract class IRExpression
         TestWordNonZero,
         TestWordZero,
         SelectWord,
+
+        // Recovery 02D.3: explicit source modifier domains.
+        UNegBits,
+        FloatNegBits,
+        FloatAbsBits,
     }
 
     public sealed class IntrinsicExpression : IRExpression
@@ -360,8 +365,8 @@ public abstract class IRExpression
             Intrinsic switch
             {
                 IRIntrinsic.IAddBits or IRIntrinsic.ISubBits or IRIntrinsic.IMulBits or IRIntrinsic.IMadBits or IRIntrinsic.IMinBits or IRIntrinsic.IMaxBits or IRIntrinsic.INegBits or IRIntrinsic.FloatToSigned => IRValueType.Int,
-                IRIntrinsic.UMulBits or IRIntrinsic.UMadBits or IRIntrinsic.UMinBits or IRIntrinsic.UMaxBits or IRIntrinsic.FloatToUnsigned => IRValueType.UInt,
-                IRIntrinsic.SignedToFloat or IRIntrinsic.UnsignedToFloat => IRValueType.Float,
+                IRIntrinsic.UMulBits or IRIntrinsic.UMadBits or IRIntrinsic.UMinBits or IRIntrinsic.UMaxBits or IRIntrinsic.UNegBits or IRIntrinsic.FloatToUnsigned => IRValueType.UInt,
+                IRIntrinsic.SignedToFloat or IRIntrinsic.UnsignedToFloat or IRIntrinsic.FloatNegBits or IRIntrinsic.FloatAbsBits => IRValueType.Float,
                 IRIntrinsic.FloatEqualMask or IRIntrinsic.FloatNotEqualMask or IRIntrinsic.FloatGreaterEqualMask or IRIntrinsic.FloatLessThanMask or IRIntrinsic.SignedEqualMask or IRIntrinsic.SignedNotEqualMask or IRIntrinsic.SignedGreaterEqualMask or IRIntrinsic.SignedLessThanMask or IRIntrinsic.UnsignedGreaterEqualMask or IRIntrinsic.UnsignedLessThanMask => IRValueType.UInt,
                 IRIntrinsic.TestWordNonZero or IRIntrinsic.TestWordZero => IRValueType.Bool,
                 IRIntrinsic.SelectWord => IRValueType.Unknown,
