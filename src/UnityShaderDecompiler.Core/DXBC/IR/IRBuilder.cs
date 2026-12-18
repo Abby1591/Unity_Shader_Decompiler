@@ -569,6 +569,24 @@ public partial class IRBuilder
             : IRExpression.IRIntrinsic.TestWordNonZero, BuildUIntExpression(operand));
     }
 
+        // Only intrinsics with exclusively float operands. Shared double
+        // builders, integer bit scans, conversion and interpolation operands
+        // are not classified from the intrinsic's spelling alone.
+        private static bool IsFloatMathIntrinsic(IRExpression.IRIntrinsic op) => op is
+            IRExpression.IRIntrinsic.Sqrt or IRExpression.IRIntrinsic.Rsqrt or IRExpression.IRIntrinsic.Min
+            or IRExpression.IRIntrinsic.Max or IRExpression.IRIntrinsic.Pow or IRExpression.IRIntrinsic.Exp2
+            or IRExpression.IRIntrinsic.Log2 or IRExpression.IRIntrinsic.Reciprocal or IRExpression.IRIntrinsic.Clamp01
+            or IRExpression.IRIntrinsic.FractionalPart or IRExpression.IRIntrinsic.RoundNearestEven
+            or IRExpression.IRIntrinsic.Floor or IRExpression.IRIntrinsic.Ceiling or IRExpression.IRIntrinsic.Truncate
+            or IRExpression.IRIntrinsic.Sin or IRExpression.IRIntrinsic.Cos or IRExpression.IRIntrinsic.Tan
+            or IRExpression.IRIntrinsic.Asin or IRExpression.IRIntrinsic.Acos or IRExpression.IRIntrinsic.Atan
+            or IRExpression.IRIntrinsic.Atan2 or IRExpression.IRIntrinsic.Normalize or IRExpression.IRIntrinsic.Length
+            or IRExpression.IRIntrinsic.Distance or IRExpression.IRIntrinsic.Reflect or IRExpression.IRIntrinsic.Refract
+            or IRExpression.IRIntrinsic.Cross or IRExpression.IRIntrinsic.Dot or IRExpression.IRIntrinsic.Lerp
+            or IRExpression.IRIntrinsic.Fmod or IRExpression.IRIntrinsic.DerivativeX or IRExpression.IRIntrinsic.DerivativeY
+            or IRExpression.IRIntrinsic.DerivativeXCoarse or IRExpression.IRIntrinsic.DerivativeXFine
+            or IRExpression.IRIntrinsic.DerivativeYCoarse or IRExpression.IRIntrinsic.DerivativeYFine;
+
         private void BuildUnaryIntrinsic(IRProgram program, Instruction instruction, IRExpression.IRIntrinsic intrinsic)
         {
             BuildUnaryIntrinsic(program, instruction, intrinsic, BuildExpression);
@@ -584,6 +602,7 @@ public partial class IRBuilder
                 new IRExpression.IntrinsicExpression
                 {
                     Intrinsic = intrinsic,
+                    FloatOperands = IsFloatMathIntrinsic(intrinsic) && buildOperand == (Func<Operand, IRExpression>)BuildExpression,
                     Arguments = { buildOperand(instruction.Operands[1]) }
                 };
 
@@ -596,6 +615,7 @@ public partial class IRBuilder
                 new IRExpression.IntrinsicExpression
                 {
                     Intrinsic = intrinsic,
+                    FloatOperands = IsFloatMathIntrinsic(intrinsic),
                     Arguments =
                     {
                         BuildExpression(instruction.Operands[1]),
@@ -612,6 +632,7 @@ public partial class IRBuilder
                 new IRExpression.IntrinsicExpression
                 {
                     Intrinsic = intrinsic,
+                    FloatOperands = IsFloatMathIntrinsic(intrinsic),
                     Arguments =
                     {
                         BuildExpression(instruction.Operands[1]),
@@ -637,6 +658,7 @@ public partial class IRBuilder
                 expression = new IRExpression.IntrinsicExpression
                 {
                     Intrinsic = IRExpression.IRIntrinsic.Clamp01,
+                    FloatOperands = true,
                     Arguments = { expression }
                 };
             }
@@ -677,6 +699,7 @@ public partial class IRBuilder
                 new IRExpression.BinaryExpression
                 {
                     Operation = operation,
+                    FloatOperands = buildOperand == (Func<Operand, IRExpression>)BuildExpression,
                     Left = buildOperand(instruction.Operands[1]),
                     Right = buildOperand(instruction.Operands[2])
                 };
@@ -696,6 +719,7 @@ public partial class IRBuilder
                 new IRExpression.IntrinsicExpression
                 {
                     Intrinsic = intrinsic,
+                    FloatOperands = IsFloatMathIntrinsic(intrinsic) && buildOperand == (Func<Operand, IRExpression>)BuildExpression,
                     Arguments =
                     {
                         buildOperand(instruction.Operands[1]),
@@ -782,6 +806,7 @@ public partial class IRBuilder
             IRExpression expression =
                 new IRExpression.FusedMultiplyAddExpression
                 {
+                    FloatOperands = buildOperand == (Func<Operand, IRExpression>)BuildExpression,
                     A = buildOperand(instruction.Operands[1]),
                     B = buildOperand(instruction.Operands[2]),
                     C = buildOperand(instruction.Operands[3])

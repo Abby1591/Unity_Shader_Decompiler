@@ -34,7 +34,7 @@ public static class IRConstantFolding
         if (expr is IRExpression.BinaryExpression be
             && be.Left is IRExpression.ConstantExpression l
             && be.Right is IRExpression.ConstantExpression r
-            && IRConstantMath.TryFoldBinary(be.Operation, l, r, out IRExpression.ConstantExpression? folded))
+            && IRConstantMath.TryFoldBinary(be.Operation, IRConstantMath.InBinaryDomain(be, l), IRConstantMath.InBinaryDomain(be, r), out IRExpression.ConstantExpression? folded))
         {
             return folded!;
         }

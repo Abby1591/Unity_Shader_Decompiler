@@ -42,10 +42,10 @@ public static partial class HlslPrettyPrinter
         return $"({RenderNumericBitView(expression, IRValueType.UInt, ctx)} != 0u)";
     }
 
-    private static IRValueType SelectWordIntegerType(IRExpression.IntrinsicExpression e, PrintContext ctx)
+    private static IRValueType SelectWordIntegerType(IRExpression.IntrinsicExpression e, PrintContext ctx, bool rendered = false)
     {
-        var a = IntegerExpressionType(e.Arguments[1], ctx);
-        var b = IntegerExpressionType(e.Arguments[2], ctx);
+        var a = IntegerExpressionType(e.Arguments[1], ctx, rendered);
+        var b = IntegerExpressionType(e.Arguments[2], ctx, rendered);
         return a == b ? a : IRValueType.Unknown;
     }
 
@@ -56,7 +56,7 @@ public static partial class HlslPrettyPrinter
     {
         var predicate = e.Arguments[0];
         var yes = e.Arguments[1]; var no = e.Arguments[2];
-        var resultType = requested ?? SelectWordIntegerType(e, ctx);
+        var resultType = requested ?? SelectWordIntegerType(e, ctx, rendered: true);
         var view = resultType == IRValueType.Unknown ? IRValueType.Float : resultType;
         string test = RenderPredicate(predicate, ctx);
         string a = RenderNumericBitView(yes, view, ctx);

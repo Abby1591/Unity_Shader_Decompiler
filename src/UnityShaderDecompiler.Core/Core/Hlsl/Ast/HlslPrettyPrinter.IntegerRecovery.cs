@@ -41,11 +41,30 @@ public static partial class HlslPrettyPrinter
         return type;
     }
 
-    private static IRValueType IntegerExpressionType(IRExpression expr, PrintContext ctx) => expr switch
+    private static IRValueType RenderedLaneType(IRRegister reg, int lane, PrintContext ctx)
+    {
+        string name = reg.SsaVersion[lane] is int v &&
+            ctx.DeclaredViews.TryGetValue((LocationOf(reg, lane), v), out var entry)
+            ? entry.Name : ScalarIdentifier(reg, lane, ctx);
+        return ctx.IntegerLocals.GetValueOrDefault(name);
+    }
+
+    private static IRValueType RenderedRegisterType(IRRegister reg, PrintContext ctx)
+    {
+        if (reg.Modifier != ShdrParser.OperandModifier.None) return IRValueType.Unknown;
+        if (reg.RegisterType is not (RegisterType.Temp or RegisterType.IndexableTemp))
+            return IntegerRegisterType(reg, ctx);
+        var lanes = ActiveComponents(reg);
+        if (lanes.Count == 0) return IRValueType.Unknown;
+        var first = RenderedLaneType(reg, lanes[0], ctx);
+        return lanes.All(lane => RenderedLaneType(reg, lane, ctx) == first) ? first : IRValueType.Unknown;
+    }
+
+    private static IRValueType IntegerExpressionType(IRExpression expr, PrintContext ctx, bool rendered = false) => expr switch
     {
         IRExpression.ConstantExpression { Kind: IRExpression.ConstantExpression.ConstantKind.Int } => IRValueType.Int,
         IRExpression.ConstantExpression { Kind: IRExpression.ConstantExpression.ConstantKind.UInt } => IRValueType.UInt,
-        IRExpression.RegisterExpression r => IntegerRegisterType(r.Register, ctx),
+        IRExpression.RegisterExpression r => rendered ? RenderedRegisterType(r.Register, ctx) : IntegerRegisterType(r.Register, ctx),
         IRExpression.TextureOperationExpression { Operation: IRExpression.TextureOperation.LoadStructured } load
             => StructuredLoadIntegerType(load, ctx),
         IRExpression.BinaryExpression { Operation: IRExpression.BinaryOperation.UnsignedDivide or IRExpression.BinaryOperation.Modulo } => IRValueType.UInt,
@@ -53,13 +72,13 @@ public static partial class HlslPrettyPrinter
             b.Operation == IRExpression.BinaryOperation.SignedRightShift ? IRValueType.Int : IRValueType.UInt,
         IRExpression.UnaryExpression { Operation: IRExpression.UnaryExpression.UnaryOperation.BitwiseNot } => IRValueType.UInt,
         IRExpression.IntrinsicExpression i when IsWordMask(i.Intrinsic) => IRValueType.UInt,
-        IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.SelectWord } select => SelectWordIntegerType(select, ctx),
+        IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.SelectWord } select => SelectWordIntegerType(select, ctx, rendered),
         IRExpression.IntrinsicExpression i when IsRecoveryIntegerIntrinsic(i.Intrinsic) => i.Type,
         IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.CastInt or IRExpression.IRIntrinsic.AsInt } => IRValueType.Int,
         IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.CastUInt or IRExpression.IRIntrinsic.AsUInt } => IRValueType.UInt,
-        IRExpression.SwizzleExpression s => IntegerExpressionType(s.Value, ctx),
-        IRExpression.ConditionalExpression c when IntegerExpressionType(c.TrueExpression, ctx) == IntegerExpressionType(c.FalseExpression, ctx)
-            => IntegerExpressionType(c.TrueExpression, ctx),
+        IRExpression.SwizzleExpression s => IntegerExpressionType(s.Value, ctx, rendered),
+        IRExpression.ConditionalExpression c when IntegerExpressionType(c.TrueExpression, ctx, rendered) == IntegerExpressionType(c.FalseExpression, ctx, rendered)
+            => IntegerExpressionType(c.TrueExpression, ctx, rendered),
         _ => IRValueType.Unknown,
     };
 
@@ -75,11 +94,10 @@ public static partial class HlslPrettyPrinter
     private static string LocalDeclType(string name, int width, PrintContext ctx)
         => TypeName(ctx.IntegerLocals.GetValueOrDefault(name), width);
 
-    private static string LocalAssignmentValue(string name, string value, IRExpression source, PrintContext ctx)
+    private static string LocalAssignmentValue(string name, string value, IRValueType src, PrintContext ctx)
     {
-        var src = IntegerExpressionType(source, ctx);
         var dst = ctx.IntegerLocals.GetValueOrDefault(name);
-        if (src == dst || src == IRValueType.Unknown) return value;
+        if (src == dst) return value;
         // If a merge cannot safely be promoted, preserve the original word
         // in the legacy float-backed register, not its numeric conversion.
         return dst switch

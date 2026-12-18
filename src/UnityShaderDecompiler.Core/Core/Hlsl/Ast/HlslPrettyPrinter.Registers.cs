@@ -467,7 +467,7 @@ public static partial class HlslPrettyPrinter
                 : $"{firstName}.{readLetters}";
         }
 
-        IRValueType readType = IntegerRegisterType(reg, ctx);
+        IRValueType readType = RenderedRegisterType(reg, ctx);
         string LaneValue(string name, List<int> lanes, int component)
         {
             string value = ComponentView(name, lanes, component);
@@ -949,7 +949,7 @@ public static partial class HlslPrettyPrinter
                 foreach (int c in active)
                     ctx.DeclaredViews[(LocationOf(dest, c), vv)] = (name, active);
 
-            if (!typedMerge) rhs = LocalAssignmentValue(name, rhs, expr, ctx);
+            if (!typedMerge) rhs = LocalAssignmentValue(name, rhs, IntegerExpressionType(expr, ctx, rendered: true), ctx);
             yield return ctx.Declared.Add(name)
                 ? $"{LocalDeclType(name, active.Count, ctx)} {name} = {rhs};"
                 : $"{name} = {rhs};";
@@ -968,7 +968,8 @@ public static partial class HlslPrettyPrinter
             string scalarName = ScalarIdentifier(dest, c, ctx);
             if (dest.SsaVersion[c] is { } v)
                 ctx.DeclaredViews[(LocationOf(dest, c), v)] = (scalarName, new List<int> { c });
-            string value = LocalAssignmentValue(scalarName, ExtractComponent(expr, c, ctx), expr, ctx);
+            string component = ExtractComponent(expr, c, ctx, out var sourceType);
+            string value = LocalAssignmentValue(scalarName, component, sourceType, ctx);
             string line = $"{scalarName} = {value};";
             yield return ctx.Declared.Add(scalarName) ? $"{LocalDeclType(scalarName, 1, ctx)} {line}" : line;
         }
@@ -982,8 +983,9 @@ public static partial class HlslPrettyPrinter
     // resolve the position regardless of the lane count. Non-temp renders
     // (fields, cbuffers, intrinsics) are always full-width, so a plain
     // letter swizzle on the rendered value is correct there.
-    private static string ExtractComponent(IRExpression expr, int component, PrintContext ctx)
+    private static string ExtractComponent(IRExpression expr, int component, PrintContext ctx, out IRValueType sourceType)
     {
+        sourceType = IntegerExpressionType(expr, ctx, rendered: true);
         IRExpression inner = expr;
         int pos = component;
         while (inner is IRExpression.SwizzleExpression sw)
@@ -1003,7 +1005,15 @@ public static partial class HlslPrettyPrinter
                 Operand.OperandComponentMode.Select1 => r.Component,
                 _ => pos,
             };
-            return ResolveComponent(r, source, ctx);
+            sourceType = RenderedLaneType(r, source, ctx);
+            string value = ResolveComponent(r, source, ctx);
+            if (r.Modifier != ShdrParser.OperandModifier.None)
+            {
+                if (sourceType != IRValueType.Unknown) value = $"asfloat({value})";
+                sourceType = IRValueType.Unknown;
+                value = ApplyRegisterModifier(r.Modifier, value);
+            }
+            return value;
         }
         // Scalar word operations and structured loads broadcast into any
         // destination lane. Never select .y/.z/.w from a scalar result.
@@ -1278,6 +1288,8 @@ public static partial class HlslPrettyPrinter
     private static string RenderExpression(IRExpression expr, PrintContext ctx) => expr switch
     {
         IRExpression.IntrinsicExpression i => RenderIntrinsic(i, ctx),
+        IRExpression.FusedMultiplyAddExpression { FloatOperands: true } f =>
+            $"mad({RenderNumericBitView(f.A, IRValueType.Float, ctx)}, {RenderNumericBitView(f.B, IRValueType.Float, ctx)}, {RenderNumericBitView(f.C, IRValueType.Float, ctx)})",
         IRExpression.FusedMultiplyAddExpression f => $"mad({RenderExpression(f.A, ctx)}, {RenderExpression(f.B, ctx)}, {RenderExpression(f.C, ctx)})",
         IRExpression.MatrixVectorMultiplyExpression mv => RenderMatrixMultiply(mv, ctx),
         IRExpression.TextureOperationExpression tex => RenderTextureOp(tex, ctx),
@@ -1287,10 +1299,12 @@ public static partial class HlslPrettyPrinter
         IRExpression.BinaryExpression b when b.Operation is IRExpression.BinaryOperation.Modulo
             or IRExpression.BinaryOperation.UnsignedDivide =>
             $"({IntBits(b.Left, ctx)} {BinaryOpText(b.Operation)} {IntBits(b.Right, ctx)})",
+        IRExpression.BinaryExpression { FloatOperands: true } b =>
+            $"({RenderNumericBitView(b.Left, IRValueType.Float, ctx)} {BinaryOpText(b.Operation)} {RenderNumericBitView(b.Right, IRValueType.Float, ctx)})",
         IRExpression.BinaryExpression b => $"({RenderExpression(b.Left, ctx)} {BinaryOpText(b.Operation)} {RenderExpression(b.Right, ctx)})",
         IRExpression.UnaryExpression u => RenderUnary(u, ctx),
         IRExpression.ConditionalExpression c => $"({RenderPredicate(c.Condition, ctx)} ? {RenderExpression(c.TrueExpression, ctx)} : {RenderExpression(c.FalseExpression, ctx)})",
-        IRExpression.DotProductExpression d => $"dot({RenderExpression(d.Left, ctx)}, {RenderExpression(d.Right, ctx)})",
+        IRExpression.DotProductExpression d => RenderDotProduct(d, ctx),
         IRExpression.SwizzleExpression s => RenderSwizzle(s, ctx),
         IRExpression.RegisterExpression r => RenderRegisterRead(r.Register, ctx),
         // HLSL has no bfi/bfe builtins; expand the bitfield forms inline.
@@ -1306,6 +1320,25 @@ public static partial class HlslPrettyPrinter
         IRExpression.ConstantExpression c => HlslLiteralFormatter.Render(c),
         _ => expr.ToString()!, // no dedicated renderer yet — fall back to IR debug text rather than crash
     };
+
+    private static string RenderDotProduct(IRExpression.DotProductExpression dot, PrintContext ctx)
+    {
+        if (dot.Components is < 2 or > 4)
+            throw new InvalidDataException($"Unsupported dot arity {dot.Components}");
+        string Operand(IRExpression expression)
+        {
+            string value = RenderNumericBitView(expression, IRValueType.Float, ctx);
+            int width = ExpressionWidth(expression, ctx);
+            if (width == dot.Components) return value;
+            // HLSL explicit vector cast broadcasts scalars and trims wider
+            // vectors in lane order. Never deduplicate a selected lane.
+            if (width == 1) return $"((float{dot.Components})({value}))";
+            if (width < dot.Components)
+                throw new InvalidDataException($"Dot operand width {width} is smaller than {dot.Components}");
+            return $"({value}).{ComponentLetters[..dot.Components]}";
+        }
+        return $"dot({Operand(dot.Left)}, {Operand(dot.Right)})";
+    }
 
     // Bitfield width mask: (1 << width) - 1, with the 32-bit full mask
     // special-cased because shifting a 32-bit value by 32 is undefined.
@@ -1433,7 +1466,7 @@ public static partial class HlslPrettyPrinter
             c.Kind != IRExpression.ConstantExpression.ConstantKind.Double && c.RawValues.Length > 0)
             return HlslLiteralFormatter.RenderUIntBits(c);
         if (HasRawWordSyntax(expr) || IsCbufferWordRead(expr, ctx)) return RenderNumericBitView(expr, IRValueType.UInt, ctx);
-        if (IntegerExpressionType(expr, ctx) == IRValueType.UInt)
+        if (IntegerExpressionType(expr, ctx, rendered: true) == IRValueType.UInt)
             return RenderExpression(expr, ctx);
         if (IsComparisonish(expr)) return RenderNumericBitView(expr, IRValueType.UInt, ctx);
         bool abs = expr is IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.Max } max
@@ -1524,7 +1557,7 @@ public static partial class HlslPrettyPrinter
                 _ => $"asfloat({mask})"
             };
         }
-        var actual = IntegerExpressionType(value, ctx);
+        var actual = IntegerExpressionType(value, ctx, rendered: true);
         if (actual == target || (target == IRValueType.Float && actual == IRValueType.Unknown)) return text;
         // Unknown values use the printer's legacy float-backed representation.
         // Source modifiers built by BuildWordOperand have their own numeric domain.
@@ -1539,7 +1572,8 @@ public static partial class HlslPrettyPrinter
     private static string RenderIntrinsic(IRExpression.IntrinsicExpression expr, PrintContext ctx)
     {
         string Arg(int n) => RenderExpression(expr.Arguments[n], ctx);
-        string AllArgs() => string.Join(", ", expr.Arguments.Select(a => RenderExpression(a, ctx)));
+        string AllArgs() => string.Join(", ", expr.Arguments.Select(a => expr.FloatOperands
+            ? RenderNumericBitView(a, IRValueType.Float, ctx) : RenderExpression(a, ctx)));
 
         // Casts use C-style cast syntax, not a function call. DXBC converts
         // per component, so a vector argument needs a vector cast type:

@@ -132,6 +132,9 @@ public abstract class IRExpression
     {
         public BinaryOperation Operation { get; init; }
 
+        // The consuming DXBC opcode, not the current storage of its operands.
+        public bool FloatOperands { get; init; }
+
         public IRExpression Left { get; init; } = null!;
 
         public IRExpression Right { get; init; } = null!;
@@ -150,7 +153,7 @@ public abstract class IRExpression
                 BinaryOperation.BitwiseAnd or BinaryOperation.BitwiseOr or BinaryOperation.BitwiseXor
                     or BinaryOperation.LeftShift or BinaryOperation.UnsignedRightShift => IRValueType.UInt,
                 BinaryOperation.SignedRightShift => IRValueType.Int,
-                _ => Left.Type == Right.Type ? Left.Type : IRValueType.Unknown,
+                _ => FloatOperands ? IRValueType.Float : Left.Type == Right.Type ? Left.Type : IRValueType.Unknown,
             };
 
         public override string ToString()
@@ -180,7 +183,7 @@ public abstract class IRExpression
                 _ => "?"
             };
 
-            return $"({Left} {op} {Right})";
+            return FloatOperands ? $"f32({Left} {op} {Right})" : $"({Left} {op} {Right})";
         }
     }
     
@@ -352,6 +355,8 @@ public abstract class IRExpression
     {
         public IRIntrinsic Intrinsic { get; init; }
 
+        public bool FloatOperands { get; init; }
+
         public List<IRExpression> Arguments { get; } = new();
 
         private IRValueType GetFirstArgumentType()
@@ -395,12 +400,12 @@ public abstract class IRExpression
                 IRIntrinsic.FirstBitLow => IRValueType.Int,
                 IRIntrinsic.CheckAccessFullyMapped => IRValueType.Bool,
 
-                _ => GetFirstArgumentType()
+                _ => FloatOperands ? IRValueType.Float : GetFirstArgumentType()
             };
 
         public override string ToString()
         {
-            return $"{Intrinsic}({string.Join(", ", Arguments)})";
+            return $"{Intrinsic}{(FloatOperands ? "_f32" : "")}({string.Join(", ", Arguments)})";
         }
     }
 
@@ -412,10 +417,11 @@ public abstract class IRExpression
         public IRExpression A { get; init; } = null!;
         public IRExpression B { get; init; } = null!;
         public IRExpression C { get; init; } = null!;
+        public bool FloatOperands { get; init; }
 
-        public override IRValueType Type => A.Type == B.Type && B.Type == C.Type ? A.Type : IRValueType.Unknown;
+        public override IRValueType Type => FloatOperands ? IRValueType.Float : A.Type == B.Type && B.Type == C.Type ? A.Type : IRValueType.Unknown;
 
-        public override string ToString() => $"fma({A}, {B}, {C})";
+        public override string ToString() => $"{(FloatOperands ? "fma_f32" : "fma")}({A}, {B}, {C})";
     }
 
     // High half of a 32x32 -> 64 widening multiply (imul_hi / umul_hi).
@@ -506,7 +512,7 @@ public abstract class IRExpression
 
         public override string ToString()
         {
-            return $"dot({Left}, {Right})";
+            return $"dot{Components}({Left}, {Right})";
         }
     }
 

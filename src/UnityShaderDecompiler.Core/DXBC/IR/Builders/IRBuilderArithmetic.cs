@@ -154,7 +154,7 @@ public partial class IRBuilder
         Emit(program, instruction, new IRExpression.UnaryExpression
         {
             Operation = IRExpression.UnaryExpression.UnaryOperation.Negate,
-            Operand = BuildExpression(instruction.Operands[1])
+            Operand = IntegerNode(IRExpression.IRIntrinsic.AsFloat, BuildExpression(instruction.Operands[1]))
         });
     }
 
@@ -170,7 +170,7 @@ public partial class IRBuilder
         Emit(program, instruction, new IRExpression.UnaryExpression
         {
             Operation = IRExpression.UnaryExpression.UnaryOperation.Absolute,
-            Operand = BuildExpression(instruction.Operands[1])
+            Operand = IntegerNode(IRExpression.IRIntrinsic.AsFloat, BuildExpression(instruction.Operands[1]))
         });
     }
 
@@ -185,6 +185,7 @@ public partial class IRBuilder
             new IRExpression.BinaryExpression
             {
                 Operation = IRExpression.BinaryOperation.Add,
+                FloatOperands = true,
                 Left = new IRExpression.DotProductExpression
                 {
                     Left = BuildExpression(instruction.Operands[1]),
@@ -235,6 +236,7 @@ public partial class IRBuilder
         Emit(program, instruction, new IRExpression.IntrinsicExpression
         {
             Intrinsic = IRExpression.IRIntrinsic.Clamp01,
+            FloatOperands = true,
             Arguments = { inner }
         });
     }
@@ -243,6 +245,7 @@ public partial class IRBuilder
         BuildSaturated(program, instruction, new IRExpression.BinaryExpression
         {
             Operation = IRExpression.BinaryOperation.Add,
+            FloatOperands = true,
             Left = BuildExpression(instruction.Operands[1]),
             Right = BuildExpression(instruction.Operands[2])
         });
@@ -251,6 +254,7 @@ public partial class IRBuilder
         BuildSaturated(program, instruction, new IRExpression.BinaryExpression
         {
             Operation = IRExpression.BinaryOperation.Multiply,
+            FloatOperands = true,
             Left = BuildExpression(instruction.Operands[1]),
             Right = BuildExpression(instruction.Operands[2])
         });
@@ -258,6 +262,7 @@ public partial class IRBuilder
     private void BuildMadSat(IRProgram program, Instruction instruction) =>
         BuildSaturated(program, instruction, new IRExpression.FusedMultiplyAddExpression
         {
+            FloatOperands = true,
             A = BuildExpression(instruction.Operands[1]),
             B = BuildExpression(instruction.Operands[2]),
             C = BuildExpression(instruction.Operands[3])

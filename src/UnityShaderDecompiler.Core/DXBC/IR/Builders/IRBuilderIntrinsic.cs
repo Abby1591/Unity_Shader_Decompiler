@@ -13,12 +13,14 @@ public partial class IRBuilder
         EmitIfNotNull(program, instruction.Operands[0], new IRExpression.IntrinsicExpression
         {
             Intrinsic = IRExpression.IRIntrinsic.Sin,
+            FloatOperands = true,
             Arguments = { BuildExpression(instruction.Operands[2]) }
         });
 
         EmitIfNotNull(program, instruction.Operands[1], new IRExpression.IntrinsicExpression
         {
             Intrinsic = IRExpression.IRIntrinsic.Cos,
+            FloatOperands = true,
             Arguments = { BuildExpression(instruction.Operands[2]) }
         });
     }
