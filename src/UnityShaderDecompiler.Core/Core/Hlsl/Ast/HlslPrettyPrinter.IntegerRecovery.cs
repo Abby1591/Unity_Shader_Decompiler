@@ -96,6 +96,7 @@ public static partial class HlslPrettyPrinter
     private static void RecoverIntegerLocals(HlslBlockStatement block, PrintContext ctx)
     {
         var candidates = new List<IntegerWrite>();
+        var splitMinMaxCandidates = new List<IntegerWrite>();
         var counts = new Dictionary<(IRStorageLocation Location, int Version), int>();
         var names = new Dictionary<string, int>();
         void Add(IRRegister dest, IRExpression expr)
@@ -114,9 +115,30 @@ public static partial class HlslPrettyPrinter
             foreach (var (name, _) in DestinationDeclNames(dest, ctx))
                 names[name] = names.GetValueOrDefault(name) + 1;
             if (active.Any(c => dest.SsaVersion[c] is null)) return;
-            if (SingleDestName(dest, active, ctx) is not string single) return;
-            candidates.Add(new(dest, expr, single,
-                active.Select(c => (LocationOf(dest, c), dest.SsaVersion[c]!.Value)).ToList()));
+            if (SingleDestName(dest, active, ctx) is string single)
+            {
+                candidates.Add(new(dest, expr, single,
+                    active.Select(c => (LocationOf(dest, c), dest.SsaVersion[c]!.Value)).ToList()));
+                return;
+            }
+
+            // A sparse min/max destination can have a different SSA version
+            // in each lane (e.g. r3.xz -> x_4, z_5 in Milk). The printer
+            // already emits each result as a scalar. Recover those actual
+            // scalar declaration names rather than skipping the write and
+            // round-tripping its integer words through float storage.
+            // Limit this path to explicit integer min/max: their result is
+            // homogeneous even when input words come from mixed registers.
+            // Keep split writes out of the repeated-definition merge pass,
+            // whose typed rendering requires a single destination name.
+            var producer = expr;
+            while (producer is IRExpression.SwizzleExpression sw) producer = sw.Value;
+            if (producer is not IRExpression.IntrinsicExpression
+                { Intrinsic: IRExpression.IRIntrinsic.IMinBits or IRExpression.IRIntrinsic.IMaxBits
+                    or IRExpression.IRIntrinsic.UMinBits or IRExpression.IRIntrinsic.UMaxBits }) return;
+            foreach (int c in active)
+                splitMinMaxCandidates.Add(new(dest, expr, ScalarIdentifier(dest, c, ctx),
+                    [(LocationOf(dest, c), dest.SsaVersion[c]!.Value)]));
         }
         void Visit(HlslBlockStatement b)
         {
@@ -157,7 +179,8 @@ public static partial class HlslPrettyPrinter
         // Recover single definitions first; repeated definitions are handled
         // by the separate merge analysis below. Iterate only monotone
         // promotions so a move chain can be resolved regardless of ordering.
-        var pending = candidates.Where(c => names[c.Name] == 1 && c.Keys.All(k => counts[k] == 1)).ToList();
+        var pending = candidates.Concat(splitMinMaxCandidates)
+            .Where(c => names[c.Name] == 1 && c.Keys.All(k => counts[k] == 1)).ToList();
         for (int round = 0; round < 32 && pending.Count != 0; round++)
         {
             bool changed = false;
