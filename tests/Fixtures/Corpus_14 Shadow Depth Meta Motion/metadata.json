@@ -299,6 +299,40 @@
             "unity_MatrixVP": 10,
             "unity_ObjectToWorld": 8,
             "unity_WorldToObject": 9
+          },
+          "programBindings": {
+            "Vertex": {
+              "1": {
+                "textures": [],
+                "buffers": []
+              },
+              "2": {
+                "textures": [],
+                "buffers": []
+              }
+            },
+            "Fragment": {
+              "4": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 0
+                  }
+                ],
+                "buffers": []
+              },
+              "5": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 0
+                  }
+                ],
+                "buffers": []
+              }
+            }
           }
         },
         {
@@ -431,6 +465,20 @@
             "UnityPerFrame": 1,
             "unity_MatrixVP": 3,
             "unity_ObjectToWorld": 2
+          },
+          "programBindings": {
+            "Vertex": {
+              "7": {
+                "textures": [],
+                "buffers": []
+              }
+            },
+            "Fragment": {
+              "9": {
+                "textures": [],
+                "buffers": []
+              }
+            }
           }
         },
         {
@@ -581,6 +629,20 @@
             "unity_MatrixVP": 5,
             "unity_ObjectToWorld": 2,
             "unity_WorldToObject": 3
+          },
+          "programBindings": {
+            "Vertex": {
+              "10": {
+                "textures": [],
+                "buffers": []
+              }
+            },
+            "Fragment": {
+              "11": {
+                "textures": [],
+                "buffers": []
+              }
+            }
           }
         },
         {
@@ -713,6 +775,20 @@
             "UnityPerFrame": 1,
             "unity_MatrixVP": 3,
             "unity_ObjectToWorld": 2
+          },
+          "programBindings": {
+            "Vertex": {
+              "7": {
+                "textures": [],
+                "buffers": []
+              }
+            },
+            "Fragment": {
+              "9": {
+                "textures": [],
+                "buffers": []
+              }
+            }
           }
         }
       ]

@@ -23,6 +23,8 @@ Shader "Corpus/04 Vertex Fragment"
             // Folded keyword variants (base state emitted): FOG_LINEAR, LIGHTPROBE_SH, SHADOWS_SCREEN, VERTEXLIGHT_ON
             HLSLPROGRAM
             #pragma target 3.5
+            #pragma vertex vert
+            #pragma fragment frag
             #pragma multi_compile _ FOG_LINEAR LIGHTPROBE_SH SHADOWS_SCREEN VERTEXLIGHT_ON
             cbuffer _GlobalsCB_b0
             {
@@ -60,14 +62,14 @@ Shader "Corpus/04 Vertex Fragment"
                 float3 unity_ProbeVolumeMin : packoffset(c6);
                 float4x4 unity_MatrixVP : packoffset(c17);
             };
-            SamplerState sampler_linear_clamp;
+            SamplerState sampler_unity_ProbeVolumeSH;
             SamplerState sampler_MainTex;
-            SamplerState sampler_DetailTex;
             SamplerState sampler_BumpMap;
+            SamplerState sampler_DetailTex;
             Texture2D _MainTex;
-            Texture2D _BumpMap;
             Texture2D _DetailTex;
-            Texture3D t3;
+            Texture2D _BumpMap;
+            Texture3D unity_ProbeVolumeSH;
             struct program1Input
             {
                 float4 position0 : POSITION0;
@@ -109,7 +111,6 @@ Shader "Corpus/04 Vertex Fragment"
             {
                 float4 sv_Target0 : SV_Target;
             };
-            #pragma vertex vert
             program1Output vert(program1Input i)
             {
                 program1Output o = (program1Output)0;
@@ -127,10 +128,10 @@ Shader "Corpus/04 Vertex Fragment"
                 o.texcoord1.xy = (i.texcoord1.xxxy).zw;
                 float2 uvDetailTex_xy_2 = (mad(i.texcoord0.xyxx, _DetailTex_ST.xyxx, _DetailTex_ST.zwzz)).xy;
                 o.texcoord2.xy = ((uvDetailTex_xy_2.xyxx * _DetailScale.xxxx)).xy;
-                float worldNormal_x_3 = dot(i.normal0.xyzx, unity_WorldToObject[0].xyzx);
-                float worldNormal_y_3 = dot(i.normal0.xyzx, unity_WorldToObject[1].xyzx);
-                float worldNormal_z_2 = dot(i.normal0.xyzx, unity_WorldToObject[2].xyzx);
-                float r1_w_2 = dot(float4(worldNormal_x_3, worldNormal_y_3, worldNormal_z_2, worldNormal_x_3), float4(worldNormal_x_3, worldNormal_y_3, worldNormal_z_2, worldNormal_x_3));
+                float worldNormal_x_3 = dot(i.normal0.xyz, unity_WorldToObject[0].xyz);
+                float worldNormal_y_3 = dot(i.normal0.xyz, unity_WorldToObject[1].xyz);
+                float worldNormal_z_2 = dot(i.normal0.xyz, unity_WorldToObject[2].xyz);
+                float r1_w_2 = dot((float4(worldNormal_x_3, worldNormal_y_3, worldNormal_z_2, worldNormal_x_3)).xyz, (float4(worldNormal_x_3, worldNormal_y_3, worldNormal_z_2, worldNormal_x_3)).xyz);
                 float r1_w_3 = rsqrt(r1_w_2);
                 o.texcoord3.xyz = ((r1_w_3.xxxx * float4(worldNormal_x_3, worldNormal_y_3, worldNormal_z_2, worldNormal_x_3))).xyz;
                 float4 worldTangent_xyzw_4 = (i.tangent0.yyyy * unity_ObjectToWorld[1].xyzx);
@@ -145,7 +146,7 @@ Shader "Corpus/04 Vertex Fragment"
                 float worldTangent_x_6 = worldTangent_xyzw_6.x;
                 float worldTangent_y_6 = worldTangent_xyzw_6.y;
                 float worldTangent_z_5 = worldTangent_xyzw_6.z;
-                float r1_w_4 = dot(float4(worldTangent_x_6, worldTangent_y_6, worldTangent_z_5, worldTangent_x_6), float4(worldTangent_x_6, worldTangent_y_6, worldTangent_z_5, worldTangent_x_6));
+                float r1_w_4 = dot((float4(worldTangent_x_6, worldTangent_y_6, worldTangent_z_5, worldTangent_x_6)).xyz, (float4(worldTangent_x_6, worldTangent_y_6, worldTangent_z_5, worldTangent_x_6)).xyz);
                 float r1_w_5 = rsqrt(r1_w_4);
                 o.texcoord4.xyz = ((r1_w_5.xxxx * float4(worldTangent_x_6, worldTangent_y_6, worldTangent_z_5, worldTangent_x_6))).xyz;
                 o.texcoord4.w = i.tangent0.w;
@@ -159,51 +160,53 @@ Shader "Corpus/04 Vertex Fragment"
                 o.texcoord9.xyzw = float4(0, 0, 0, 0);
                 return o;
             }
-            #pragma fragment frag
             program21Output frag(program21Input i)
             {
                 program21Output o = (program21Output)0;
                 float4 r0_xyzw_1 = _MainTex.Sample(sampler_MainTex, (i.texcoord0.xyxx).xy);
                 float4 r0_xyzw_2 = (r0_xyzw_1 * _Color);
                 float4 r1_xyzw_1 = (r0_xyzw_2 * i.color0.xyzw);
-                float4 r2_xyzw_1 = _BumpMap.Sample(sampler_BumpMap, (i.texcoord2.xyxx).xy);
-                float r0_w_3 = mad(r0_xyzw_2.w, i.color0.w, -_Cutoff);
-                float r0_w_4 = (r0_w_3 < 0);
-                if (r0_w_4) discard;
-                float4 r2_xyzw_2 = _DetailTex.Sample(sampler_DetailTex, (i.texcoord0.xyxx).xy);
+                float4 r2_xyzw_1 = _DetailTex.Sample(sampler_DetailTex, (i.texcoord2.xyxx).xy);
+                float r0_w_3 = mad(r0_xyzw_2.w, i.color0.w, (-_Cutoff));
+                uint r0_w_4 = (0u - (uint)(r0_w_3 < 0));
+                if ((r0_w_4 != 0u)) discard;
+                float4 r2_xyzw_2 = _BumpMap.Sample(sampler_BumpMap, (i.texcoord0.xyxx).xy);
                 float r2_x_3 = (r2_xyzw_2.w * r2_xyzw_2.x);
                 float4 r2_xyzw_4 = mad(float4(r2_x_3, r2_xyzw_2.y, r2_x_3, r2_x_3), float4(2, 2, 0, 0), float4(-1, -1, 0, 0));
                 float r2_x_4 = r2_xyzw_4.x;
                 float r2_y_3 = r2_xyzw_4.y;
-                float r0_w_5 = dot(float4(r2_x_4, r2_y_3, r2_x_4, r2_x_4), float4(r2_x_4, r2_y_3, r2_x_4, r2_x_4));
+                float r0_w_5 = dot((float4(r2_x_4, r2_y_3, r2_x_4, r2_x_4)).xy, (float4(r2_x_4, r2_y_3, r2_x_4, r2_x_4)).xy);
                 float r0_w_6 = min(r0_w_5, 1);
-                float r0_w_7 = (-r0_w_6 + 1);
+                float r0_w_7 = ((-r0_w_6) + 1);
                 float r2_z_3 = sqrt(r0_w_7);
-                float3 lightDir_xyz_2 = normalize(unity_ObjectToWorld [0]);
-                float3 viewDir_xyz_1 = ((-i.texcoord5.xyzx + _WorldSpaceCameraPos.xyzx)).xyz;
-                float r0_w_10 = dot(viewDir_xyz_1.xyzx, viewDir_xyz_1.xyzx);
+                float r0_w_8 = dot(unity_ObjectToWorld[0].xyz, unity_ObjectToWorld[0].xyz);
+                float r0_w_9 = rsqrt(r0_w_8);
+                float3 lightDir_xyz_2 = ((r0_w_9.xxxx * unity_ObjectToWorld[0].xyzx)).xyz;
+                float3 r3_xyz_1 = (((-i.texcoord5.xyzx) + _WorldSpaceCameraPos.xyzx)).xyz;
+                float r0_w_10 = dot(r3_xyz_1.xyz, r3_xyz_1.xyz);
                 float r0_w_11 = rsqrt(r0_w_10);
-                float3 r3_xyz_2 = (mad(viewDir_xyz_1.xyzx, r0_w_11.xxxx, lightDir_xyz_2.xyzx)).xyz;
-                float3 halfVector_xyz_3 = normalize(r3_xyz_2);
-                float r0_w_14 = saturate(dot(float4(r2_x_4, r2_y_3, r2_z_3, r2_x_4), lightDir_xyz_2.xyzx));
-                float r1_y_3 = (unity_ProbeVolumeParams.x == 1);
+                float3 r3_xyz_2 = (mad(r3_xyz_1.xyzx, r0_w_11.xxxx, lightDir_xyz_2.xyzx)).xyz;
+                float r0_w_12 = dot(r3_xyz_2.xyz, r3_xyz_2.xyz);
+                float r0_w_13 = rsqrt(r0_w_12);
+                float3 halfVector_xyz_3 = ((r0_w_13.xxxx * r3_xyz_2.xyzx)).xyz;
+                float r0_w_14 = saturate(dot((float4(r2_x_4, r2_y_3, r2_z_3, r2_x_4)).xyz, lightDir_xyz_2.xyz));
+                uint r1_y_3 = (0u - (uint)(unity_ProbeVolumeParams.x == 1));
                 float r3_x_13;
                 float r3_y_13;
                 float r3_z_13;
                 float r3_w_4;
-                if (r1_y_3)
+                if ((r1_y_3 != 0u))
                 {
-                    float r1_y_4 = (unity_ProbeVolumeParams.y == 1);
+                    uint r1_y_4 = (0u - (uint)(unity_ProbeVolumeParams.y == 1));
                     float3 r3_xyz_8 = (((mad(unity_ProbeVolumeWorldToObject[2].xyzx, i.texcoord5.zzzz, (mad(unity_ProbeVolumeWorldToObject[0].xyzx, i.texcoord5.xxxx, ((i.texcoord5.yyyy * unity_ProbeVolumeWorldToObject[1].xyzx)).xyzx)).xyzx)).xyzx + unity_ProbeVolumeWorldToObject[3].xyzx)).xyz;
-                    float3 unity_ProbeVolumeParamsSelect_xyz_9 = ((r1_y_4.xxxx ? r3_xyz_8.xyzx : i.texcoord5.xyzx)).xyz;
-                    float4 r3_xyzw_11 = (((unity_ProbeVolumeParamsSelect_xyz_9.xyzx + -unity_ProbeVolumeMin.xyzx)).xxyz * unity_ProbeVolumeSizeInv.xxyz);
+                    float4 r3_xyzw_11 = ((((float4((((r1_y_4.xxxx != 0u)).x ? r3_xyz_8.x : i.texcoord5.x), (((r1_y_4.xxxx != 0u)).y ? r3_xyz_8.y : i.texcoord5.y), (((r1_y_4.xxxx != 0u)).z ? r3_xyz_8.z : i.texcoord5.z), (((r1_y_4.xxxx != 0u)).w ? r3_xyz_8.x : i.texcoord5.x))).xyzx + (-unity_ProbeVolumeMin.xyzx))).xxyz * unity_ProbeVolumeSizeInv.xxyz);
                     float r3_y_11 = r3_xyzw_11.y;
                     float r3_z_11 = r3_xyzw_11.z;
                     float r3_w_2 = r3_xyzw_11.w;
                     float r1_y_5 = mad(r3_y_11, 0.25, 0.75);
                     float r1_z_3 = mad(unity_ProbeVolumeParams.z, 0.5, 0.75);
                     float r3_x_11 = max(r1_z_3, r1_y_5);
-                    float4 r3_xyzw_12 = t3.Sample(sampler_linear_clamp, (float4(r3_x_11, r3_z_11, r3_w_2, r3_x_11)).xyz);
+                    float4 r3_xyzw_12 = unity_ProbeVolumeSH.Sample(sampler_unity_ProbeVolumeSH, (float4(r3_x_11, r3_z_11, r3_w_2, r3_x_11)).xyz);
                     r3_x_13 = r3_xyzw_12.x;
                     r3_y_13 = r3_xyzw_12.y;
                     r3_z_13 = r3_xyzw_12.z;
@@ -227,7 +230,7 @@ Shader "Corpus/04 Vertex Fragment"
                 float r5_y_1 = dot(unity_SHBg, r4_xyzw_1);
                 float r5_z_1 = dot(unity_SHBb, r4_xyzw_1);
                 float r1_z_5 = (r2_y_3 * r2_y_3);
-                float r1_z_6 = mad(r2_x_4, r2_x_4, -r1_z_5);
+                float r1_z_6 = mad(r2_x_4, r2_x_4, (-r1_z_5));
                 float4 r2_xyzw_5 = mad(unity_SHC.xyzx, r1_z_6.xxxx, float4(r5_x_1, r5_y_1, r5_z_1, r5_x_1));
                 float r2_x_5 = r2_xyzw_5.x;
                 float r2_y_4 = r2_xyzw_5.y;
@@ -240,7 +243,7 @@ Shader "Corpus/04 Vertex Fragment"
                 float r2_x_7 = r2_xyzw_7.x;
                 float r2_y_6 = r2_xyzw_7.y;
                 float r2_z_6 = r2_xyzw_7.z;
-                                float4 r1_xyzw_7 = (r1_y_7.xxxx * (((pow(saturate(dot(float4(r2_x_4, r2_y_3, r2_z_3, r2_x_4), halfVector_xyz_3.xyzx)), 32)).xxxx * _LightColor0.xyzx)).xyzx);
+                                float4 r1_xyzw_7 = (r1_y_7.xxxx * (((pow(saturate(dot((float4(r2_x_4, r2_y_3, r2_z_3, r2_x_4)).xyz, (halfVector_xyz_3.xyzx).xyz)), 32)).xxxx * _LightColor0.xyzx)).xyzx);
                 float r1_x_7 = r1_xyzw_7.x;
                 float r1_y_8 = r1_xyzw_7.y;
                 float r1_z_7 = r1_xyzw_7.z;

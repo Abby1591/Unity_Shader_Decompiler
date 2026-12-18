@@ -316,6 +316,38 @@
             "unity_MatrixVP": 14,
             "unity_ObjectToWorld": 12,
             "unity_WorldToObject": 13
+          },
+          "programBindings": {
+            "Vertex": {
+              "1": {
+                "textures": [],
+                "buffers": []
+              }
+            },
+            "Fragment": {
+              "3": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 0
+                  }
+                ],
+                "buffers": []
+              }
+            },
+            "Hull": {
+              "5": {
+                "textures": [],
+                "buffers": []
+              }
+            },
+            "Domain": {
+              "7": {
+                "textures": [],
+                "buffers": []
+              }
+            }
           }
         }
       ]

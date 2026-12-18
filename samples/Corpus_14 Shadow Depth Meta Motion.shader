@@ -20,6 +20,8 @@ Shader "Corpus/14 Shadow Depth Meta Motion"
             ZWrite On
             HLSLPROGRAM
             #pragma target 3.5
+            #pragma vertex vert
+            #pragma fragment frag
             #pragma multi_compile _ SHADOWS_DEPTH
             cbuffer _GlobalsCB_b0
             {
@@ -66,45 +68,43 @@ Shader "Corpus/14 Shadow Depth Meta Motion"
             {
                 float4 sv_Target0 : SV_Target;
             };
-            #pragma vertex vert
             program1Output vert(program1Input i)
             {
                 program1Output o = (program1Output)0;
-                float worldNormal_x_1 = dot(i.normal0.xyzx, unity_WorldToObject[0].xyzx);
-                float worldNormal_y_1 = dot(i.normal0.xyzx, unity_WorldToObject[1].xyzx);
-                float worldNormal_z_1 = dot(i.normal0.xyzx, unity_WorldToObject[2].xyzx);
-                float r0_w_1 = dot(float4(worldNormal_x_1, worldNormal_y_1, worldNormal_z_1, worldNormal_x_1), float4(worldNormal_x_1, worldNormal_y_1, worldNormal_z_1, worldNormal_x_1));
+                float worldNormal_x_1 = dot(i.normal0.xyz, unity_WorldToObject[0].xyz);
+                float worldNormal_y_1 = dot(i.normal0.xyz, unity_WorldToObject[1].xyz);
+                float worldNormal_z_1 = dot(i.normal0.xyz, unity_WorldToObject[2].xyz);
+                float r0_w_1 = dot((float4(worldNormal_x_1, worldNormal_y_1, worldNormal_z_1, worldNormal_x_1)).xyz, (float4(worldNormal_x_1, worldNormal_y_1, worldNormal_z_1, worldNormal_x_1)).xyz);
                 float r0_w_2 = rsqrt(r0_w_1);
                 float3 unitWorldNormal_xyz_2 = ((r0_w_2.xxxx * float4(worldNormal_x_1, worldNormal_y_1, worldNormal_z_1, worldNormal_x_1))).xyz;
                 float4 worldPos_xyzw_1 = (i.position0.yyyy * unity_ObjectToWorld[1]);
                 float4 worldPos_xyzw_2 = mad(unity_ObjectToWorld[0], i.position0.xxxx, worldPos_xyzw_1);
                 float4 worldPos_xyzw_3 = mad(unity_ObjectToWorld[2], i.position0.zzzz, worldPos_xyzw_2);
                 float4 worldPos_xyzw_4 = mad(unity_ObjectToWorld[3], i.position0.wwww, worldPos_xyzw_3);
-                float3 r2_xyz_1 = (mad(-worldPos_xyzw_4.xyzx, _WorldSpaceLightPos0.wwww, _WorldSpaceLightPos0.xyzx)).xyz;
-                float r0_w_3 = dot(r2_xyz_1.xyzx, r2_xyz_1.xyzx);
+                float3 r2_xyz_1 = (mad((-worldPos_xyzw_4.xyzx), _WorldSpaceLightPos0.wwww, _WorldSpaceLightPos0.xyzx)).xyz;
+                float r0_w_3 = dot(r2_xyz_1.xyz, r2_xyz_1.xyz);
                 float r0_w_4 = rsqrt(r0_w_3);
-                float r0_w_5 = dot(unitWorldNormal_xyz_2.xyzx, ((r0_w_4.xxxx * r2_xyz_1.xyzx)).xyzx);
-                float r0_w_6 = mad(-r0_w_5, r0_w_5, 1);
+                float r0_w_5 = dot(unitWorldNormal_xyz_2.xyz, (((r0_w_4.xxxx * r2_xyz_1.xyzx)).xyzx).xyz);
+                float r0_w_6 = mad((-r0_w_5), r0_w_5, 1);
                 float r0_w_7 = sqrt(r0_w_6);
                 float r0_w_8 = (r0_w_7 * unity_LightShadowBias.z);
-                float r0_w_9 = (unity_LightShadowBias.z != 0);
-                float3 unity_LightShadowBiasSelect_xyz_4 = ((r0_w_9.xxxx ? (mad(-unitWorldNormal_xyz_2.xyzx, r0_w_8.xxxx, worldPos_xyzw_4.xyzx)).xyzx : worldPos_xyzw_4.xyzx)).xyz;
-                float4 r2_xyzw_3 = (unity_LightShadowBiasSelect_xyz_4.yyyy * unity_MatrixVP[1]);
-                float4 r2_xyzw_4 = mad(unity_MatrixVP[0], unity_LightShadowBiasSelect_xyz_4.xxxx, r2_xyzw_3);
-                float4 r0_xyzw_5 = mad(unity_MatrixVP[2], unity_LightShadowBiasSelect_xyz_4.zzzz, r2_xyzw_4);
+                uint r0_w_9 = (0u - (uint)(unity_LightShadowBias.z != 0));
+                float3 r0_xyz_4 = (float4((((r0_w_9.xxxx != 0u)).x ? ((mad((-unitWorldNormal_xyz_2.xyzx), r0_w_8.xxxx, worldPos_xyzw_4.xyzx)).xyzx).x : worldPos_xyzw_4.x), (((r0_w_9.xxxx != 0u)).y ? ((mad((-unitWorldNormal_xyz_2.xyzx), r0_w_8.xxxx, worldPos_xyzw_4.xyzx)).xyzx).y : worldPos_xyzw_4.y), (((r0_w_9.xxxx != 0u)).z ? ((mad((-unitWorldNormal_xyz_2.xyzx), r0_w_8.xxxx, worldPos_xyzw_4.xyzx)).xyzx).z : worldPos_xyzw_4.z), (((r0_w_9.xxxx != 0u)).w ? ((mad((-unitWorldNormal_xyz_2.xyzx), r0_w_8.xxxx, worldPos_xyzw_4.xyzx)).xyzx).w : worldPos_xyzw_4.x))).xyz;
+                float4 r2_xyzw_3 = (r0_xyz_4.yyyy * unity_MatrixVP[1]);
+                float4 r2_xyzw_4 = mad(unity_MatrixVP[0], r0_xyz_4.xxxx, r2_xyzw_3);
+                float4 r0_xyzw_5 = mad(unity_MatrixVP[2], r0_xyz_4.zzzz, r2_xyzw_4);
                 float4 r0_xyzw_6 = mad(unity_MatrixVP[3], worldPos_xyzw_4.wwww, r0_xyzw_5);
                 float r0_z_7 = (r0_xyzw_6.z + max(min((unity_LightShadowBias.x / r0_xyzw_6.w), 0), -1));
                 o.sv_Position0.xyw = (r0_xyzw_6.xyxw).xyw;
-                o.sv_Position0.z = mad(unity_LightShadowBias.y, (-r0_z_7 + min(r0_xyzw_6.w, r0_z_7)), r0_z_7);
+                o.sv_Position0.z = mad(unity_LightShadowBias.y, ((-r0_z_7) + min(r0_xyzw_6.w, r0_z_7)), r0_z_7);
                 o.texcoord1.xy = (mad(i.texcoord0.xyxx, _MainTex_ST.xyxx, _MainTex_ST.zwzz)).xy;
                 return o;
             }
-            #pragma fragment frag
             program4Output frag(program4Input i)
             {
                 program4Output o = (program4Output)0;
                 float4 r0_xyzw_1 = _MainTex.Sample(sampler_MainTex, (i.texcoord1.xyxx).xy);
-                if ((((r0_xyzw_1.w + -_Cutoff) < 0)).x) discard;
+                if (((0u - (uint)((r0_xyzw_1.w + (-_Cutoff)) < 0)) != 0u)) discard;
                 o.sv_Target0.xyzw = float4(0, 0, 0, 0);
                 return o;
             }
@@ -129,44 +129,42 @@ Shader "Corpus/14 Shadow Depth Meta Motion"
             {
                 float4 sv_Target0 : SV_Target;
             };
-            #pragma vertex vert
             program2Output vert(program2Input i)
             {
                 program2Output o = (program2Output)0;
-                float worldNormal_x_1 = dot(i.normal0.xyzx, unity_WorldToObject[0].xyzx);
-                float worldNormal_y_1 = dot(i.normal0.xyzx, unity_WorldToObject[1].xyzx);
-                float worldNormal_z_1 = dot(i.normal0.xyzx, unity_WorldToObject[2].xyzx);
-                float r0_w_1 = dot(float4(worldNormal_x_1, worldNormal_y_1, worldNormal_z_1, worldNormal_x_1), float4(worldNormal_x_1, worldNormal_y_1, worldNormal_z_1, worldNormal_x_1));
+                float worldNormal_x_1 = dot(i.normal0.xyz, unity_WorldToObject[0].xyz);
+                float worldNormal_y_1 = dot(i.normal0.xyz, unity_WorldToObject[1].xyz);
+                float worldNormal_z_1 = dot(i.normal0.xyz, unity_WorldToObject[2].xyz);
+                float r0_w_1 = dot((float4(worldNormal_x_1, worldNormal_y_1, worldNormal_z_1, worldNormal_x_1)).xyz, (float4(worldNormal_x_1, worldNormal_y_1, worldNormal_z_1, worldNormal_x_1)).xyz);
                 float r0_w_2 = rsqrt(r0_w_1);
                 float3 unitWorldNormal_xyz_2 = ((r0_w_2.xxxx * float4(worldNormal_x_1, worldNormal_y_1, worldNormal_z_1, worldNormal_x_1))).xyz;
                 float4 worldPos_xyzw_1 = (i.position0.yyyy * unity_ObjectToWorld[1]);
                 float4 worldPos_xyzw_2 = mad(unity_ObjectToWorld[0], i.position0.xxxx, worldPos_xyzw_1);
                 float4 worldPos_xyzw_3 = mad(unity_ObjectToWorld[2], i.position0.zzzz, worldPos_xyzw_2);
                 float4 worldPos_xyzw_4 = mad(unity_ObjectToWorld[3], i.position0.wwww, worldPos_xyzw_3);
-                float3 r2_xyz_1 = (mad(-worldPos_xyzw_4.xyzx, _WorldSpaceLightPos0.wwww, _WorldSpaceLightPos0.xyzx)).xyz;
-                float r0_w_3 = dot(r2_xyz_1.xyzx, r2_xyz_1.xyzx);
+                float3 r2_xyz_1 = (mad((-worldPos_xyzw_4.xyzx), _WorldSpaceLightPos0.wwww, _WorldSpaceLightPos0.xyzx)).xyz;
+                float r0_w_3 = dot(r2_xyz_1.xyz, r2_xyz_1.xyz);
                 float r0_w_4 = rsqrt(r0_w_3);
-                float r0_w_5 = dot(unitWorldNormal_xyz_2.xyzx, ((r0_w_4.xxxx * r2_xyz_1.xyzx)).xyzx);
-                float r0_w_6 = mad(-r0_w_5, r0_w_5, 1);
+                float r0_w_5 = dot(unitWorldNormal_xyz_2.xyz, (((r0_w_4.xxxx * r2_xyz_1.xyzx)).xyzx).xyz);
+                float r0_w_6 = mad((-r0_w_5), r0_w_5, 1);
                 float r0_w_7 = sqrt(r0_w_6);
                 float r0_w_8 = (r0_w_7 * unity_LightShadowBias.z);
-                float r0_w_9 = (unity_LightShadowBias.z != 0);
-                float3 unity_LightShadowBiasSelect_xyz_4 = ((r0_w_9.xxxx ? (mad(-unitWorldNormal_xyz_2.xyzx, r0_w_8.xxxx, worldPos_xyzw_4.xyzx)).xyzx : worldPos_xyzw_4.xyzx)).xyz;
-                float4 r2_xyzw_3 = (unity_LightShadowBiasSelect_xyz_4.yyyy * unity_MatrixVP[1]);
-                float4 r2_xyzw_4 = mad(unity_MatrixVP[0], unity_LightShadowBiasSelect_xyz_4.xxxx, r2_xyzw_3);
-                float4 r0_xyzw_5 = mad(unity_MatrixVP[2], unity_LightShadowBiasSelect_xyz_4.zzzz, r2_xyzw_4);
+                uint r0_w_9 = (0u - (uint)(unity_LightShadowBias.z != 0));
+                float3 r0_xyz_4 = (float4((((r0_w_9.xxxx != 0u)).x ? ((mad((-unitWorldNormal_xyz_2.xyzx), r0_w_8.xxxx, worldPos_xyzw_4.xyzx)).xyzx).x : worldPos_xyzw_4.x), (((r0_w_9.xxxx != 0u)).y ? ((mad((-unitWorldNormal_xyz_2.xyzx), r0_w_8.xxxx, worldPos_xyzw_4.xyzx)).xyzx).y : worldPos_xyzw_4.y), (((r0_w_9.xxxx != 0u)).z ? ((mad((-unitWorldNormal_xyz_2.xyzx), r0_w_8.xxxx, worldPos_xyzw_4.xyzx)).xyzx).z : worldPos_xyzw_4.z), (((r0_w_9.xxxx != 0u)).w ? ((mad((-unitWorldNormal_xyz_2.xyzx), r0_w_8.xxxx, worldPos_xyzw_4.xyzx)).xyzx).w : worldPos_xyzw_4.x))).xyz;
+                float4 r2_xyzw_3 = (r0_xyz_4.yyyy * unity_MatrixVP[1]);
+                float4 r2_xyzw_4 = mad(unity_MatrixVP[0], r0_xyz_4.xxxx, r2_xyzw_3);
+                float4 r0_xyzw_5 = mad(unity_MatrixVP[2], r0_xyz_4.zzzz, r2_xyzw_4);
                 float4 r0_xyzw_6 = mad(unity_MatrixVP[3], worldPos_xyzw_4.wwww, r0_xyzw_5);
-                o.sv_Position0.z = mad(unity_LightShadowBias.y, (-r0_xyzw_6.z + min(r0_xyzw_6.w, r0_xyzw_6.z)), r0_xyzw_6.z);
+                o.sv_Position0.z = mad(unity_LightShadowBias.y, ((-r0_xyzw_6.z) + min(r0_xyzw_6.w, r0_xyzw_6.z)), r0_xyzw_6.z);
                 o.sv_Position0.xyw = (r0_xyzw_6.xyxw).xyw;
                 o.texcoord1.xy = (mad(i.texcoord0.xyxx, _MainTex_ST.xyxx, _MainTex_ST.zwzz)).xy;
                 return o;
             }
-            #pragma fragment frag
             program5Output frag(program5Input i)
             {
                 program5Output o = (program5Output)0;
                 float4 r0_xyzw_1 = _MainTex.Sample(sampler_MainTex, (i.texcoord1.xyxx).xy);
-                if ((((r0_xyzw_1.w + -_Cutoff) < 0)).x) discard;
+                if (((0u - (uint)((r0_xyzw_1.w + (-_Cutoff)) < 0)) != 0u)) discard;
                 o.sv_Target0.xyzw = float4(0, 0, 0, 0);
                 return o;
             }
@@ -182,6 +180,8 @@ Shader "Corpus/14 Shadow Depth Meta Motion"
             ColorMask 0
             HLSLPROGRAM
             #pragma target 3.5
+            #pragma vertex vert
+            #pragma fragment frag
             cbuffer _UnityPerDrawCB_b0
             {
                 float4x4 unity_ObjectToWorld : packoffset(c0);
@@ -208,7 +208,6 @@ Shader "Corpus/14 Shadow Depth Meta Motion"
             {
                 float4 sv_Target0 : SV_Target;
             };
-            #pragma vertex vert
             program7Output vert(program7Input i)
             {
                 program7Output o = (program7Output)0;
@@ -218,7 +217,6 @@ Shader "Corpus/14 Shadow Depth Meta Motion"
                 o.sv_Position0.xyzw = UnityObjectToClipPos(worldPos_xyzw_4);
                 return o;
             }
-            #pragma fragment frag
             program9Output frag(program9Input i)
             {
                 program9Output o = (program9Output)0;
@@ -236,6 +234,8 @@ Shader "Corpus/14 Shadow Depth Meta Motion"
             ColorMask RGB
             HLSLPROGRAM
             #pragma target 3.5
+            #pragma vertex vert
+            #pragma fragment frag
             cbuffer _UnityPerDrawCB_b0
             {
                 float4x4 unity_ObjectToWorld : packoffset(c0);
@@ -265,7 +265,6 @@ Shader "Corpus/14 Shadow Depth Meta Motion"
             {
                 float4 sv_Target0 : SV_Target;
             };
-            #pragma vertex vert
             program10Output vert(program10Input i)
             {
                 program10Output o = (program10Output)0;
@@ -273,21 +272,20 @@ Shader "Corpus/14 Shadow Depth Meta Motion"
                 #define UnityObjectToWorldPos(v) mul(unity_ObjectToWorld, float4(v, 1.0))
                 float4 worldPos_xyzw_4 = UnityObjectToWorldPos(i.position0.xyz);
                 o.sv_Position0.xyzw = UnityObjectToClipPos(worldPos_xyzw_4);
-                float worldNormal_x_5 = dot(i.normal0.xyzx, unity_WorldToObject[0].xyzx);
-                float worldNormal_y_5 = dot(i.normal0.xyzx, unity_WorldToObject[1].xyzx);
-                float worldNormal_z_5 = dot(i.normal0.xyzx, unity_WorldToObject[2].xyzx);
-                float r0_w_5 = dot(float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5), float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5));
+                float worldNormal_x_5 = dot(i.normal0.xyz, unity_WorldToObject[0].xyz);
+                float worldNormal_y_5 = dot(i.normal0.xyz, unity_WorldToObject[1].xyz);
+                float worldNormal_z_5 = dot(i.normal0.xyz, unity_WorldToObject[2].xyz);
+                float r0_w_5 = dot((float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5)).xyz, (float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5)).xyz);
                 float r0_w_6 = rsqrt(r0_w_5);
                 float3 unitWorldNormal_xyz_6 = ((r0_w_6.xxxx * float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5))).xyz;
                 float3 r0_xyw_7 = (mad(unity_MatrixV[0].xyxz, unitWorldNormal_xyz_6.xxxx, ((unitWorldNormal_xyz_6.yyyy * unity_MatrixV[1].xyzx)).xyxz)).xyw;
                 o.texcoord0.xyz = (mad(unity_MatrixV[2].xyzx, unitWorldNormal_xyz_6.zzzz, r0_xyw_7.xyzx)).xyz;
                 return o;
             }
-            #pragma fragment frag
             program11Output frag(program11Input i)
             {
                 program11Output o = (program11Output)0;
-                float r0_x_2 = rsqrt(dot(i.texcoord0.xyzx, i.texcoord0.xyzx));
+                float r0_x_2 = rsqrt(dot(i.texcoord0.xyz, i.texcoord0.xyz));
                 float2 unitWorldNormal_yz_1 = ((r0_x_2.xxxx * i.texcoord0.xxyx)).yz;
                 float4 r0_xyzw_4 = (unitWorldNormal_yz_1.xyxx / (mad(i.texcoord0.z, r0_x_2, 1)).xxxx);
                 float r0_x_4 = r0_xyzw_4.x;
@@ -306,6 +304,8 @@ Shader "Corpus/14 Shadow Depth Meta Motion"
             ZWrite On
             HLSLPROGRAM
             #pragma target 3.5
+            #pragma vertex vert
+            #pragma fragment frag
             cbuffer _UnityPerDrawCB_b0
             {
                 float4x4 unity_ObjectToWorld : packoffset(c0);
@@ -332,7 +332,6 @@ Shader "Corpus/14 Shadow Depth Meta Motion"
             {
                 float4 sv_Target0 : SV_Target;
             };
-            #pragma vertex vert
             program7Output vert(program7Input i)
             {
                 program7Output o = (program7Output)0;
@@ -342,7 +341,6 @@ Shader "Corpus/14 Shadow Depth Meta Motion"
                 o.sv_Position0.xyzw = UnityObjectToClipPos(worldPos_xyzw_4);
                 return o;
             }
-            #pragma fragment frag
             program9Output frag(program9Input i)
             {
                 program9Output o = (program9Output)0;

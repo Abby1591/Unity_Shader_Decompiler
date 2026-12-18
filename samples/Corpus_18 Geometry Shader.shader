@@ -17,6 +17,9 @@ Shader "Corpus/18 Geometry Shader"
             ZWrite On
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma geometry geom
             cbuffer _GlobalsCB_b0
             {
                 float4 _MainTex_ST : packoffset(c2);
@@ -73,7 +76,6 @@ Shader "Corpus/18 Geometry Shader"
                 float2 texcoord1 : TEXCOORD1;
                 float4 color0 : COLOR0;
             };
-            #pragma vertex vert
             program1Output vert(program1Input i)
             {
                 program1Output o = (program1Output)0;
@@ -81,42 +83,42 @@ Shader "Corpus/18 Geometry Shader"
                 #define UnityObjectToWorldPos(v) mul(unity_ObjectToWorld, float4(v, 1.0))
                 float4 worldPos_xyzw_4 = UnityObjectToWorldPos(i.position0.xyz);
                 o.sv_Position0.xyzw = UnityObjectToClipPos(worldPos_xyzw_4);
-                float worldNormal_x_5 = dot(i.normal0.xyzx, unity_WorldToObject[0].xyzx);
-                float worldNormal_y_5 = dot(i.normal0.xyzx, unity_WorldToObject[1].xyzx);
-                float worldNormal_z_5 = dot(i.normal0.xyzx, unity_WorldToObject[2].xyzx);
-                float r0_w_5 = dot(float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5), float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5));
+                float worldNormal_x_5 = dot(i.normal0.xyz, unity_WorldToObject[0].xyz);
+                float worldNormal_y_5 = dot(i.normal0.xyz, unity_WorldToObject[1].xyz);
+                float worldNormal_z_5 = dot(i.normal0.xyz, unity_WorldToObject[2].xyz);
+                float r0_w_5 = dot((float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5)).xyz, (float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5)).xyz);
                 float r0_w_6 = rsqrt(r0_w_5);
                 o.texcoord0.xyz = ((r0_w_6.xxxx * float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5))).xyz;
                 o.texcoord1.xy = (mad(i.texcoord0.xyxx, _MainTex_ST.xyxx, _MainTex_ST.zwzz)).xy;
                 o.color0.xyzw = i.color0.xyzw;
                 return o;
             }
-            #pragma fragment frag
             program3Output frag(program3Input i)
             {
                 program3Output o = (program3Output)0;
-                float unitWorldNormal_x_3 = (rsqrt(dot(i.texcoord0.xyzx, i.texcoord0.xyzx)) * i.texcoord0.y);
+                float unitWorldNormal_x_3 = (rsqrt(dot(i.texcoord0.xyz, i.texcoord0.xyz)) * i.texcoord0.y);
                 float4 r1_xyzw_1 = _MainTex.Sample(sampler_MainTex, (i.texcoord1.xyxx).xy);
                 float4 r1_xyzw_3 = ((r1_xyzw_1 * _Color) * i.color0.xyzw);
                 o.sv_Target0.xyz = (((saturate(mad(unitWorldNormal_x_3, 0.5, 0.5))).xxxx * r1_xyzw_3.xyzx)).xyz;
                 o.sv_Target0.w = r1_xyzw_3.w;
                 return o;
             }
-            #pragma geometry geom
             [maxvertexcount(3)]
             void geom(triangle program4Input i[3], uint sv_Primitiveid0 : SV_PrimitiveID, inout TriangleStream<program4Output> stream)
             {
                 program4Output o = (program4Output)0;
-                float3 r0_xyz_1 = ((-i[0].sv_Position0.zxyz + i[1].sv_Position0.zxyz)).xyz;
-                float3 r1_xyz_1 = ((-i[0].sv_Position0.yzxy + i[2].sv_Position0.yzxy)).xyz;
-                float3 r0_xyz_2 = (mad(r0_xyz_1.zxyz, r1_xyz_1.yzxy, ((r0_xyz_1.xyzx * r1_xyz_1.xyzx)).xyzx)).xyz;
-                float3 r0_xyz_4 = normalize(r0_xyz_2);
+                float3 r0_xyz_1 = (((-i[0].sv_Position0.zxyz) + i[1].sv_Position0.zxyz)).xyz;
+                float3 r1_xyz_1 = (((-i[0].sv_Position0.yzxy) + i[2].sv_Position0.yzxy)).xyz;
+                float3 r0_xyz_2 = (mad(r0_xyz_1.zxyz, r1_xyz_1.yzxy, (-((r0_xyz_1.xyzx * r1_xyz_1.xyzx)).xyzx))).xyz;
+                float r0_w_1 = dot(r0_xyz_2.xyz, r0_xyz_2.xyz);
+                float r0_w_2 = rsqrt(r0_w_1);
+                float3 r0_xyz_4 = ((((r0_w_2.xxxx * r0_xyz_2.xyzx)).xyzx * _Extrude.xxxx)).xyz;
                 o.sv_Position0.xyz = ((mad(r0_xyz_4.xyzx, float4(0.01, 0.01, 0.01, 0), i[0].sv_Position0.xyzx)).xyzx).xyz;
                 o.sv_Position0.w = i[0].sv_Position0.w;
                 o.texcoord0.xyz = i[0].texcoord0.xyz;
                 o.texcoord1.xy = (i[0].texcoord1.xyxx).xy;
-                float r0_w_3 = asfloat(asint(sv_Primitiveid0) & asint(1));
-                float r0_w_4 = ((r0_w_3 != 0) ? 0.5 : 1);
+                uint r0_w_3 = (asuint(sv_Primitiveid0) & 1u);
+                float r0_w_4 = ((r0_w_3 != 0u) ? 0.5 : 1);
                 float4 r1_xyzw_3 = (r0_w_4.xxxx * i[0].color0.xyzw);
                 o.color0.xyzw = r1_xyzw_3;
                 stream.Append(o);

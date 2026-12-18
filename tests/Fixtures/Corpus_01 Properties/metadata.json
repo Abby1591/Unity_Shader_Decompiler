@@ -543,7 +543,8 @@
                   "name": "_Int",
                   "offset": 52,
                   "dim": 1,
-                  "arraySize": 0
+                  "arraySize": 0,
+                  "serializedType": 1
                 },
                 {
                   "name": "_Color",
@@ -676,6 +677,56 @@
             "unity_MatrixVP": 6,
             "unity_ObjectToWorld": 4,
             "unity_WorldToObject": 5
+          },
+          "programBindings": {
+            "Vertex": {
+              "1": {
+                "textures": [],
+                "buffers": []
+              }
+            },
+            "Fragment": {
+              "3": {
+                "textures": [
+                  {
+                    "name": "_BaseMap",
+                    "slot": 0,
+                    "samplerSlot": 0
+                  },
+                  {
+                    "name": "_NoScaleTex",
+                    "slot": 1,
+                    "samplerSlot": 1
+                  },
+                  {
+                    "name": "_Tex2D",
+                    "slot": 2,
+                    "samplerSlot": 2
+                  },
+                  {
+                    "name": "_Tex3D",
+                    "slot": 3,
+                    "samplerSlot": 3
+                  },
+                  {
+                    "name": "_TexCube",
+                    "slot": 4,
+                    "samplerSlot": 4
+                  },
+                  {
+                    "name": "_Tex2DArray",
+                    "slot": 5,
+                    "samplerSlot": 5
+                  },
+                  {
+                    "name": "_TexCubeArray",
+                    "slot": 6,
+                    "samplerSlot": 6
+                  }
+                ],
+                "buffers": []
+              }
+            }
           }
         }
       ]
