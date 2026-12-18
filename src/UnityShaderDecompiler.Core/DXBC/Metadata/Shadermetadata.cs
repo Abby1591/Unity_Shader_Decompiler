@@ -205,6 +205,9 @@ public sealed class PassMetadata
     // guessing the association from the serialization order.
     public Dictionary<string, List<int>> ProgramIndices { get; } = new();
 
+    // Explicit pass/stage/program mappings exported from Unity parameter records.
+    public Dictionary<(string Stage, int Index), List<TextureBindingMetadata>> ProgramTextureBindings { get; } = new();
+
     public static PassMetadata From(JsonElement el)
     {
         var result = new PassMetadata
@@ -230,12 +233,35 @@ public sealed class PassMetadata
                         .Select(i => i.GetInt32())
                         .ToList();
 
+        if (el.TryGetProperty("programBindings", out var bindings) && bindings.ValueKind == JsonValueKind.Object)
+            foreach (var stage in bindings.EnumerateObject())
+                if (stage.Value.ValueKind == JsonValueKind.Object)
+                    foreach (var entry in stage.Value.EnumerateObject())
+                        if (int.TryParse(entry.Name, out int index) && entry.Value.ValueKind == JsonValueKind.Object
+                            && entry.Value.TryGetProperty("textures", out var textures) && textures.ValueKind == JsonValueKind.Array)
+                            result.ProgramTextureBindings[(stage.Name, index)] = textures.EnumerateArray()
+                                .Select(TextureBindingMetadata.From).Where(t => t.Slot >= 0 && t.Name.Length > 0).ToList();
+
         if (el.TryGetProperty("constantBuffers", out var cbs) && cbs.ValueKind == JsonValueKind.Array)
             foreach (var cb in cbs.EnumerateArray())
                 result.ConstantBuffers.Add(CbufferMetadata.From(cb));
 
         return result;
     }
+}
+
+public sealed class TextureBindingMetadata
+{
+    public string Name { get; init; } = "";
+    public int Slot { get; init; } = -1;
+    public int SamplerSlot { get; init; } = -1;
+
+    public static TextureBindingMetadata From(JsonElement el) => new()
+    {
+        Name = el.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() ?? "" : "",
+        Slot = el.TryGetProperty("slot", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt32(out int slot) ? slot : -1,
+        SamplerSlot = el.TryGetProperty("samplerSlot", out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out int sampler) ? sampler : -1,
+    };
 }
 
 /// <summary>One cbuffer in a pass: register slot -> name + variables.</summary>

@@ -511,23 +511,15 @@ public static class Decompiler
         if (candidates.Count == 0)
             return;
 
-        // Build texture property name mapping: texture properties (type=4) in
-        // declaration order map to t-register slots (0, 1, 2, ...). This lets
-        // the decompiler emit "Texture2D _MainTex : register(t0)" instead of
-        // "Texture2D t0 : register(t0)" — Unity needs variable names matching
-        // the Properties block to bind textures at runtime.
-        var textureNames = new Dictionary<uint, string>();
-        uint texSlot = 0;
-        foreach (HlslPropertyNode prop in astShader.Properties)
-            if (prop.Kind == HlslPropertyKind.Texture)
-                textureNames[texSlot++] = prop.Name;
+        // Property declaration order is NOT the compiled binding order.
+        // Unnamed resources remain anonymous if no explicit metadata/RDEF exists.
 
         // Unity serializes the subprograms each pass uses (m_BlobIndex per
         // stage), so use that association when the metadata carries it. The
         // stage-order grouping below is only a fallback for older exports.
         if (allPasses.Any(p => p.ProgramIndices.Count > 0))
         {
-            BuildVariantPassesFromMetadata(allPasses, candidates, textureNames, log);
+            BuildVariantPassesFromMetadata(allPasses, candidates, log);
             return;
         }
 
@@ -614,8 +606,8 @@ public static class Decompiler
                 foreach (string keyword in foldedKeywords)
                     shell.FoldedKeywords.Add(keyword);
 
-                AttachPassProgram(shell, v, textureNames, log);
-                AttachPassProgram(shell, f, textureNames, log);
+                AttachPassProgram(shell, v, log);
+                AttachPassProgram(shell, f, log);
                 totalPasses++;
             }
 
@@ -623,7 +615,7 @@ public static class Decompiler
             // (geometry/hull/domain/compute), attach to the shell pass.
             foreach (DecompiledSubprogram o in others)
             {
-                AttachPassProgram(shell, o, textureNames, log);
+                AttachPassProgram(shell, o, log);
                 totalPasses++;
             }
 
@@ -686,7 +678,6 @@ public static class Decompiler
     private static void BuildVariantPassesFromMetadata(
         List<HlslPassNode> allPasses,
         List<DecompiledSubprogram> candidates,
-        Dictionary<uint, string> textureNames,
         TextWriter log)
     {
         var byIndex = candidates.ToDictionary(c => c.Index);
@@ -737,7 +728,7 @@ public static class Decompiler
             {
                 DecompiledSubprogram chosen =
                     variants.FirstOrDefault(c => KeywordKey(c.Keywords) == baseKey) ?? variants[0];
-                AttachPassProgram(pass, chosen, textureNames, log);
+                AttachPassProgram(pass, chosen, log);
                 totalPrograms++;
             }
 
@@ -774,7 +765,7 @@ public static class Decompiler
                 {
                     AttachPassProgram(pass,
                         variants.First(c => KeywordKey(c.Keywords) == key),
-                        textureNames, log, variant);
+                        log, variant);
                     totalPrograms++;
                 }
                 pass.Variants.Add(variant);
@@ -814,7 +805,6 @@ public static class Decompiler
     private static void AttachPassProgram(
         HlslPassNode pass,
         DecompiledSubprogram c,
-        Dictionary<uint, string>? textureNames,
         TextWriter log,
         HlslPassVariant? variant = null)
     {
@@ -824,35 +814,75 @@ public static class Decompiler
 
         AttachFunction(pass, variant, c.Function);
 
+        var localTextures = new Dictionary<uint, string>();
+        var localSamplers = new Dictionary<uint, string>();
+        if (pass.ProgramTextureBindings.TryGetValue((c.Stage.ToString(), c.Index), out var bindings))
+        {
+            foreach (var b in bindings)
+            {
+                localTextures[(uint)b.Slot] = b.Name;
+                if (b.SamplerSlot >= 0)
+                    localSamplers.TryAdd((uint)b.SamplerSlot, b.Name.StartsWith('_')
+                        ? "sampler" + b.Name : "sampler_" + b.Name);
+            }
+        }
         var resources = HlslAstBuilder.BuildResources(
             c.Pipeline.Program.Declarations,
             c.Dxbc.ResourceDefinition,
             c.Pipeline.Blocks,
             pass.Cbuffers,
             c.Stage.ToString(),
-            textureNames).ToList();
+            localTextures, localSamplers).ToList();
+        log.WriteLine($"  Resource metadata ({c.Stage} program {c.Index}): {localTextures.Count} textures, {localSamplers.Count} samplers");
+        foreach (var binding in localTextures.OrderBy(p => p.Key))
+            log.WriteLine($"    t{binding.Key} = {binding.Value}");
+        var localResources = new List<HlslResourceNode>();
+        pass.FunctionResources[c.Function] = localResources;
+        if (c.Function.PatchConstantFunction is { } patchConstant)
+            pass.FunctionResources[patchConstant] = localResources;
 
         foreach (HlslResourceNode res in resources)
         {
+            // Texture/sampler register numbers belong to individual stages.
+            // Merge declarations by name and type, but keep the original
+            // local slot in each function's resource lookup.
+            if (res.Kind is HlslResourceKind.Texture or HlslResourceKind.Sampler)
+            {
+                var same = pass.Resources.FirstOrDefault(r => r.Kind == res.Kind
+                    && r.Name == res.Name && r.TypeHint == res.TypeHint);
+                if (same is null)
+                {
+                    if (pass.Resources.Any(r => r.Name == res.Name))
+                    {
+                        string originalName = res.Name;
+                        string prefix = $"{originalName}_{c.Stage}_{res.Slot}";
+                        res.Name = prefix;
+                        for (int suffix = 2; pass.Resources.Any(r => r.Name == res.Name); suffix++)
+                            res.Name = $"{prefix}_{suffix}";
+                        log.WriteLine($"WARNING: incompatible resource name {originalName}, emitted {res.Name}");
+                    }
+                    pass.Resources.Add(res);
+                    localResources.Add(res);
+                }
+                else
+                {
+                    // A shared name can occupy different registers per stage.
+                    // The local declaration retains its own slot for codegen.
+                    localResources.Add(same.Slot == res.Slot ? same : res);
+                }
+                continue;
+            }
             // Cbuffers merge by slot: vert and frag subprograms of the same
             // pass touch the same constant-buffer slots, so union the
             // members (keeping the largest array size for any fallback).
-            // Match by slot only: two samplers that serve the same texture
-            // carry the same name but live in different registers, and
-            // dropping one leaves the body's sN reference undeclared.
+            // This branch is restricted to cbuffers/UAVs. Their full
+            // stage-specific reconstruction remains a separate task.
             HlslResourceNode? existing = pass.Resources.FirstOrDefault(r =>
                 r.Kind == res.Kind && r.Slot == res.Slot);
 
+            localResources.Add(res);
             if (existing is null)
             {
-                // Sampler name collision: two different sampler slots may both
-                // map to the same texture property (e.g. s0 and s2 both serve
-                // _MainTex). Append the slot index to make the name unique.
-                if (res.Kind == HlslResourceKind.Sampler
-                    && pass.Resources.Any(r => r.Kind == HlslResourceKind.Sampler && r.Name == res.Name))
-                {
-                    res.Name = $"{res.Name}{res.Slot}";
-                }
                 pass.Resources.Add(res);
             }
             else if (res.Kind == HlslResourceKind.ConstantBuffer)

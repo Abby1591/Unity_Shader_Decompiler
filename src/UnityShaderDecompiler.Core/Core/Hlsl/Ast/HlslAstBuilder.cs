@@ -115,6 +115,9 @@ public static class HlslAstBuilder
                 foreach (var (stage, indices) in pass.ProgramIndices)
                     passNode.ProgramIndices[stage] = indices;
 
+                foreach (var (key, bindings) in pass.ProgramTextureBindings)
+                    passNode.ProgramTextureBindings[key] = bindings;
+
                 foreach (CbufferMetadata cb in pass.ConstantBuffers)
                     if (cb.Slot >= 0 && !passNode.Cbuffers.ContainsKey((cb.Slot, cb.Stage)))
                         passNode.Cbuffers[(cb.Slot, cb.Stage)] = cb;
@@ -534,7 +537,8 @@ public static class HlslAstBuilder
     public static IEnumerable<HlslResourceNode> BuildResources(
         List<IRDeclaration> declarations, RdefChunk? rdef = null, List<IRBlock>? blocks = null,
         Dictionary<(int Slot, string Stage), CbufferMetadata>? cbuffers = null, string stage = "",
-        Dictionary<uint, string>? textureNames = null)
+        Dictionary<uint, string>? textureNames = null,
+        Dictionary<uint, string>? samplerNames = null)
     {
         Dictionary<uint, uint> maxCbufferSlot = BuildMaxCbufferSlot(blocks, cbuffers, stage);
 
@@ -604,9 +608,9 @@ public static class HlslAstBuilder
                     break;
 
                 case IRDeclaration.IRResourceDeclaration res:
-                    string texName = (textureNames is not null && textureNames.TryGetValue(res.Slot, out string? pname))
-                        ? pname
-                        : res.SymbolicName ?? $"t{res.Slot}";
+                    string texName = res.SymbolicName ??
+                        ((textureNames is not null && textureNames.TryGetValue(res.Slot, out string? pname))
+                            ? pname : $"t{res.Slot}");
                     yield return new HlslResourceNode
                     {
                         Name = texName,
@@ -648,7 +652,11 @@ public static class HlslAstBuilder
                     // "<TextureName>".  Build the mapping from the IR's
                     // Sample() calls to find which texture each sampler serves.
                     string sampName;
-                    if (textureNames is not null
+                    if (samp.SymbolicName is not null)
+                        sampName = samp.SymbolicName;
+                    else if (samplerNames is not null && samplerNames.TryGetValue(samp.Slot, out string? explicitSampler))
+                        sampName = explicitSampler;
+                    else if (textureNames is not null
                         && SamplerToTextureSlot(blocks, samp.Slot) is uint texSlot
                         && textureNames.TryGetValue(texSlot, out string? pairedTex))
                     {

@@ -302,36 +302,36 @@ public static partial class HlslPrettyPrinter
         if (vertex is not null)
         {
             sb.Append("            #pragma vertex vert\n");
-            PrintFunction(sb, vertex, pass.Cbuffers, fuseTemps, stageOutputs: stageInterpolators, resources: pass.Resources, cbufferRenames: cbufferRenames);
+            PrintFunction(sb, vertex, pass.Cbuffers, fuseTemps, stageOutputs: stageInterpolators, resources: pass.ResourcesFor(vertex), cbufferRenames: cbufferRenames);
         }
         if (fragment is not null)
         {
             sb.Append("            #pragma fragment frag\n");
-            PrintFunction(sb, fragment, pass.Cbuffers, fuseTemps, stageInputs: stageInterpolators, resources: pass.Resources, cbufferRenames: cbufferRenames);
+            PrintFunction(sb, fragment, pass.Cbuffers, fuseTemps, stageInputs: stageInterpolators, resources: pass.ResourcesFor(fragment), cbufferRenames: cbufferRenames);
         }
         if (geometry is not null)
         {
             sb.Append("            #pragma geometry geom\n");
-            PrintFunction(sb, geometry, pass.Cbuffers, fuseTemps, resources: pass.Resources, cbufferRenames: cbufferRenames);
+            PrintFunction(sb, geometry, pass.Cbuffers, fuseTemps, resources: pass.ResourcesFor(geometry), cbufferRenames: cbufferRenames);
         }
         if (hull is not null)
         {
             // The patch-constant program must be defined before the hull
             // entry point that names it in [patchconstantfunc].
             if (hull.PatchConstantFunction is { } patchConstant)
-                PrintFunction(sb, patchConstant, pass.Cbuffers, fuseTemps, resources: pass.Resources, cbufferRenames: cbufferRenames);
+                PrintFunction(sb, patchConstant, pass.Cbuffers, fuseTemps, resources: pass.ResourcesFor(patchConstant), cbufferRenames: cbufferRenames);
             sb.Append("            #pragma hull hull\n");
-            PrintFunction(sb, hull, pass.Cbuffers, fuseTemps, resources: pass.Resources, cbufferRenames: cbufferRenames);
+            PrintFunction(sb, hull, pass.Cbuffers, fuseTemps, resources: pass.ResourcesFor(hull), cbufferRenames: cbufferRenames);
         }
         if (domain is not null)
         {
             sb.Append("            #pragma domain domain\n");
-            PrintFunction(sb, domain, pass.Cbuffers, fuseTemps, resources: pass.Resources, cbufferRenames: cbufferRenames);
+            PrintFunction(sb, domain, pass.Cbuffers, fuseTemps, resources: pass.ResourcesFor(domain), cbufferRenames: cbufferRenames);
         }
         if (compute is not null)
         {
             sb.Append("            #pragma kernel comp\n");
-            PrintFunction(sb, compute, pass.Cbuffers, fuseTemps, resources: pass.Resources, cbufferRenames: cbufferRenames);
+            PrintFunction(sb, compute, pass.Cbuffers, fuseTemps, resources: pass.ResourcesFor(compute), cbufferRenames: cbufferRenames);
         }
     }
 

@@ -239,6 +239,13 @@ public sealed class HlslPassNode
     // ShaderLab serialization. Empty when the pass has no own programs (a
     // UsePass reference, or a GrabPass shell).
     public Dictionary<string, List<int>> ProgramIndices { get; } = new();
+    public Dictionary<(string Stage, int Index), List<TextureBindingMetadata>> ProgramTextureBindings { get; } = new();
+
+    // Register slots are local to a program. Keep stage/variant lookups apart
+    // from the pass-wide union of resource declarations.
+    public Dictionary<HlslFunctionNode, List<HlslResourceNode>> FunctionResources { get; } = new();
+    public List<HlslResourceNode> ResourcesFor(HlslFunctionNode function) =>
+        FunctionResources.TryGetValue(function, out var local) ? local : Resources;
 
     public IEnumerable<HlslFunctionNode> Functions()
     {

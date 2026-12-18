@@ -185,6 +185,12 @@ public static partial class HlslPrettyPrinter
 
     private static string BaseIdentifier(IRRegister reg, PrintContext ctx)
     {
+        // The printer's local map includes any collision-safe declaration
+        // rename; it must take precedence over a raw RDEF symbolic name.
+        if (reg.RegisterType == RegisterType.Resource && ctx.TextureNameBySlot.TryGetValue((int)reg.Index, out string? boundTexture))
+            return boundTexture;
+        if (reg.RegisterType == RegisterType.Sampler && ctx.SamplerNameBySlot.TryGetValue((int)reg.Index, out string? boundSampler))
+            return boundSampler;
         if (reg.SymbolicName is not null)
             return reg.SymbolicName;
 
