@@ -419,6 +419,13 @@ public partial class IRBuilder
     // InterlockedAdd(..., out original) compiles to the latter. Both shapes are
     // covered by the single BuildAtomic/BuildImmAtomic helpers below rather than
     // one method per opcode.
+    // Atomics consume 32-bit integer words. Only signed min/max require
+    // signed ordering; IAdd keeps a signed literal for readable arithmetic.
+    // Register operands remain unmodified until SSA type recovery.
+    private IRExpression BuildAtomicValue(Operand operand, IRStatement.AtomicOperation operation) =>
+        operation is IRStatement.AtomicOperation.IMin or IRStatement.AtomicOperation.IMax or IRStatement.AtomicOperation.IAdd
+            ? BuildIntExpression(operand) : BuildUIntExpression(operand);
+
     private void BuildAtomic(IRProgram program, Instruction instruction, IRStatement.AtomicOperation operation)
     {
         program.Statements.Add(
@@ -426,8 +433,8 @@ public partial class IRBuilder
             {
                 Operation = operation,
                 Resource = BuildRegister(instruction.Operands[0]),
-                Address = BuildExpression(instruction.Operands[1]),
-                Value = BuildExpression(instruction.Operands[2])
+                Address = BuildUIntExpression(instruction.Operands[1]),
+                Value = BuildAtomicValue(instruction.Operands[2], operation)
             });
     }
 
@@ -439,8 +446,8 @@ public partial class IRBuilder
                 Operation = operation,
                 ResultDestination = BuildRegister(instruction.Operands[0]),
                 Resource = BuildRegister(instruction.Operands[1]),
-                Address = BuildExpression(instruction.Operands[2]),
-                Value = BuildExpression(instruction.Operands[3])
+                Address = BuildUIntExpression(instruction.Operands[2]),
+                Value = BuildAtomicValue(instruction.Operands[3], operation)
             });
     }
 
@@ -496,9 +503,9 @@ public partial class IRBuilder
             {
                 Operation = IRStatement.AtomicOperation.CompareStore,
                 Resource = BuildRegister(instruction.Operands[0]),
-                Address = BuildExpression(instruction.Operands[1]),
-                CompareValue = BuildExpression(instruction.Operands[2]),
-                Value = BuildExpression(instruction.Operands[3])
+                Address = BuildUIntExpression(instruction.Operands[1]),
+                CompareValue = BuildUIntExpression(instruction.Operands[2]),
+                Value = BuildUIntExpression(instruction.Operands[3])
             });
     }
 
@@ -560,9 +567,9 @@ public partial class IRBuilder
                 Operation = IRStatement.AtomicOperation.CompareExchange,
                 ResultDestination = BuildRegister(instruction.Operands[0]),
                 Resource = BuildRegister(instruction.Operands[1]),
-                Address = BuildExpression(instruction.Operands[2]),
-                CompareValue = BuildExpression(instruction.Operands[3]),
-                Value = BuildExpression(instruction.Operands[4])
+                Address = BuildUIntExpression(instruction.Operands[2]),
+                CompareValue = BuildUIntExpression(instruction.Operands[3]),
+                Value = BuildUIntExpression(instruction.Operands[4])
             });
     }
 

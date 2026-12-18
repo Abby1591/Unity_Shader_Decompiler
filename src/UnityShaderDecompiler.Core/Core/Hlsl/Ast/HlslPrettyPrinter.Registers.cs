@@ -1248,7 +1248,7 @@ public static partial class HlslPrettyPrinter
             $"(((uint)({RenderExpression(bfe.Value, ctx)}) >> ({RenderExpression(bfe.Offset, ctx)})) & {MaskOf(bfe.Width, ctx)})",
         IRExpression.BitFieldExtractExpression bfe =>
             $"((int)((((uint)({RenderExpression(bfe.Value, ctx)}) >> ({RenderExpression(bfe.Offset, ctx)})) & {MaskOf(bfe.Width, ctx)}) << (32 - ({RenderExpression(bfe.Width, ctx)}))) >> (32 - ({RenderExpression(bfe.Width, ctx)})))",
-        IRExpression.ConstantExpression => expr.ToString()!,
+        IRExpression.ConstantExpression c => HlslLiteralFormatter.Render(c),
         _ => expr.ToString()!, // no dedicated renderer yet — fall back to IR debug text rather than crash
     };
 
@@ -1372,6 +1372,11 @@ public static partial class HlslPrettyPrinter
     // spellings if a shader hits the same X8000.
     private static string IntBits(IRExpression expr, PrintContext ctx)
     {
+        // A DXBC immediate is already a raw word; avoid routing it through
+        // an HLSL decimal float before an unsigned integer operation.
+        if (expr is IRExpression.ConstantExpression c &&
+            c.Kind != IRExpression.ConstantExpression.ConstantKind.Double && c.RawValues.Length > 0)
+            return HlslLiteralFormatter.RenderUIntBits(c);
         bool abs = expr is IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.Max } max
             && max.Arguments.Count == 2
             && (IsNegationOf(max.Arguments[0], max.Arguments[1], ctx)
