@@ -98,21 +98,23 @@ prefixed with a label such as `"computeData: "` or `"rayTracingData: "` **[V]**.
 
 `CmdDispatcher_Dispatch` is a large `if/else` chain over the command string **[V]**.
 All nine command names and all eight handlers were confirmed to be referenced
-from this function:
+from this function. The wire line is `Cmd: <name> …`; the name itself is what is
+compared, and the `Cmd: ` form is the log line the dispatcher writes.
 
 ```
 // CmdDispatcher_Dispatch - command dispatcher
-void DispatchCommand(IpcStream& stream, Utf8String cmd) {
-    if (cmd == "Cmd: shutdown")                  ShutdownWorker();
-    else if (cmd == "Cmd: preprocess")           HandlePreprocess(stream);              // HandlePreprocessCommand
-    else if (cmd == "Cmd: disassembleShader")    HandleDisassemble(stream);             // HandleDisassembleShaderCommand
-    else if (cmd == "Cmd: compileSnippet")       HandleCompileSnippet(stream);          // HandleCompileSnippetCommand
-    else if (cmd == "Cmd: initializeCompiler")   HandleInitializeCompiler(stream);      // HandleInitializeCompilerCommand
-    else if (cmd == "Cmd: preprocessCompute")    HandlePreprocessCompute(stream);       // HandleComputeKernelPreprocessRequest
-    else if (cmd == "Cmd: compileComputeKernel") HandleCompileComputeKernel(stream);    // HandleCompileComputeKernelCommand
-    else if (cmd == "Cmd: compileRayTracingShader")  HandleCompileRayTracing(stream);   // HandleCompileRayTracingShaderCommand
-    else if (cmd == "Cmd: preprocessRayTracingShader") HandlePreprocessRayTracing(stream); // HandleRayTracingPreprocessRequest
-    else ReportError(stream, "Unknown command: " + cmd);
+void DispatchCommand(IpcStream& stream, Utf8String name) {
+    if (name == "shutdown")                  ShutdownWorker();
+    else if (name == "preprocess")           HandlePreprocess(stream);              // HandlePreprocessCommand
+    else if (name == "disassembleShader")    HandleDisassemble(stream);             // HandleDisassembleShaderCommand
+    // payload-carrying forms are matched by prefix
+    else if (StartsWith(name, "preprocessCompute")) HandlePreprocessCompute(stream); // HandleComputeKernelPreprocessRequest
+    else if (StartsWith(name, "preprocessRayTracingShader")) HandlePreprocessRayTracing(stream); // HandleRayTracingPreprocessRequest
+    else if (name == "compileRayTracingShader")  HandleCompileRayTracing(stream);   // HandleCompileRayTracingShaderCommand
+    else if (name == "compileComputeKernel") HandleCompileComputeKernel(stream);    // HandleCompileComputeKernelCommand
+    else if (name == "initializeCompiler")   HandleInitializeCompiler(stream);      // HandleInitializeCompilerCommand
+    else if (name == "compileSnippet")       HandleCompileSnippet(stream);          // HandleCompileSnippetCommand
+    else ReportError(stream, "Unknown command: " + name);
 }
 ```
 
@@ -527,14 +529,20 @@ and resolves seven entry points with `GetProcAddress`, in this order **[V]**:
 `D3DCompile`, `D3DDisassemble`, `D3DAssemble`, `D3DPreprocess`, `D3DReflect`,
 `D3DStripShader`, `D3DGetBlobPart`.
 
-They are stored both in the object (offsets `+0x50` … `+0x80`) and in a vtable at
-`0x1405891b0`:
+They are resolved twice: once from the DLL loaded as an image in memory
+(offsets `+0x10` … `+0x40`) and once from `LoadLibraryExW` (offsets `+0x50` …
+`+0x80`). The flag at `+0x88` picks which set the stubs use. They are also
+stored in a vtable at `0x1405891b0`. The stub at `+0x20`
+forwards to `D3DAssemble` and the one at `+0x28` to `D3DDisassemble`; the
+argument count in each stub confirms it (8 arguments for `D3DAssemble`, 5 for
+`D3DDisassemble`), so an earlier version of this table had those two rows the
+wrong way round.
 
 | Slot | Address | API |
 |---|---|---|
 | `+0x18` | `FUN_14008aec0` | `D3DCompile` |
-| `+0x20` | `FUN_14008ada0` | `D3DDisassemble` |
-| `+0x28` | `FUN_14008b010` | `D3DAssemble` |
+| `+0x20` | `FUN_14008ada0` | `D3DAssemble` |
+| `+0x28` | `FUN_14008b010` | `D3DDisassemble` |
 | `+0x30` | `FUN_14008b1f0` | `D3DPreprocess` |
 | `+0x38` | `FUN_14008b310` | `D3DReflect` |
 | `+0x40` | `FUN_14008b400` | `D3DStripShader` |
@@ -612,9 +620,8 @@ removed from the bytecode. Consequently:
 Every function below carries this name and a plate comment in the Ghidra
 database, so the names here and in the decompiler match. Addresses are virtual
 addresses (image base `0x140000000`); `FUN_` prefixed entries are the few
-functions left unnamed on purpose (see the note under each group). The D3D
-pipeline has its decompiled bodies archived in [`decomp/`](decomp/); the
-GLSL/Metal/WGSL backends are listed for orientation only and are not archived.
+functions left unnamed on purpose (see the note under each group). The
+GLSL/Metal/WGSL backends are listed for orientation only.
 
 ### Transport and dispatch
 
