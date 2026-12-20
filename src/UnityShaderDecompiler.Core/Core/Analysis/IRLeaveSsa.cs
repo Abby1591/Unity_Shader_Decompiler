@@ -59,14 +59,17 @@ public static class IRLeaveSsa
     }
 
     // A phi's copy must run on the real control-flow path into the merge
-    // block. Single-statement structural marker blocks (if/else/endif/
-    // loop/switch/case/...) are placeholders a consumer such as
-    // HlslStatementBuilder consumes atomically and then recurses past —
-    // anything planted inside one is never seen again. Follow the marker
-    // chain to the block that actually falls through into it, e.g. the
-    // no-else "if" case, where the false branch's merge predecessor is the
-    // IRIf marker itself and the copy belongs at the end of the block just
-    // before the if. The loop case is a variant of the same shape.
+    // block. Some single-statement structural markers (if, loop, etc.)
+    // need special treatment because a copy after them would land on the
+    // wrong path. For example, the false edge of an if without an else
+    // uses a default copy before the if, overwritten on the true path.
+    //
+    // EndIf is different: its predecessors have already joined. The
+    // flattened statement stream consumes the EndIf marker and then emits
+    // the following copies in the enclosing scope. Redirecting through
+    // Predecessors[0] would execute an outer phi's copy only on one arm of
+    // the inner if, losing the other arm (and possibly its declaration).
+    // Keep an EndIf as an insertion target and append after the marker.
     private static IRBlock ResolveInsertionTarget(IRBlock pred)
     {
         while (pred.Statements.Count == 1 && IsMarker(pred.Statements[0]))
@@ -82,7 +85,6 @@ public static class IRLeaveSsa
 
     private static bool IsMarker(IRStatement stmt) => stmt is IRStatement.IRIf
         or IRStatement.IRElse
-        or IRStatement.IREndIf
         or IRStatement.IRLoop
         or IRStatement.IREndLoop
         or IRStatement.IRSwitch

@@ -13,13 +13,9 @@ public partial class IRBuilder
 
     private void BuildMovC(IRProgram program, Instruction instruction)
     {
-        IRExpression expression =
-            new IRExpression.ConditionalExpression
-            {
-                Condition = BuildBoolExpression(instruction.Operands[1]),
-                TrueExpression = BuildExpression(instruction.Operands[2]),
-                FalseExpression = BuildExpression(instruction.Operands[3])
-            };
+        IRExpression expression = IntegerNode(IRExpression.IRIntrinsic.SelectWord,
+            BuildBoolExpression(instruction.Operands[1]),
+            BuildExpression(instruction.Operands[2]), BuildExpression(instruction.Operands[3]));
 
         Emit(program, instruction, expression);
     }
@@ -43,13 +39,13 @@ public partial class IRBuilder
         BuildTypedBinary(program, instruction, IRExpression.BinaryOperation.Add, BuildExpression);
 
     private void BuildIAdd(IRProgram program, Instruction instruction) =>
-        BuildTypedBinary(program, instruction, IRExpression.BinaryOperation.Add, BuildIntExpression);
+        BuildTypedBinaryIntrinsic(program, instruction, IRExpression.IRIntrinsic.IAddBits, BuildIntExpression);
 
     private void BuildSub(IRProgram program, Instruction instruction) =>
         BuildTypedBinary(program, instruction, IRExpression.BinaryOperation.Subtract, BuildExpression);
 
     private void BuildISub(IRProgram program, Instruction instruction) =>
-        BuildTypedBinary(program, instruction, IRExpression.BinaryOperation.Subtract, BuildIntExpression);
+        BuildTypedBinaryIntrinsic(program, instruction, IRExpression.IRIntrinsic.ISubBits, BuildIntExpression);
 
     // ===================== mul / div =====================
 
@@ -71,16 +67,34 @@ public partial class IRBuilder
             BuildRegister(instruction.Operands[0]),
             new IRExpression.MultiplyHighExpression { Left = left, Right = right, Signed = true },
             BuildRegister(instruction.Operands[1]),
-            new IRExpression.BinaryExpression
-            {
-                Operation = IRExpression.BinaryOperation.Multiply,
-                Left = left,
-                Right = right
-            });
+            IntegerNode(IRExpression.IRIntrinsic.IMulBits, left, right));
     }
 
-    private void BuildUMul(IRProgram program, Instruction instruction) =>
-        BuildTypedBinary(program, instruction, IRExpression.BinaryOperation.Multiply, BuildUIntExpression);
+    private void BuildUMul(IRProgram program, Instruction instruction)
+    {
+        // Like IMUL, UMUL writes high and low halves to separate destinations.
+        IRExpression left = BuildUIntExpression(instruction.Operands[2]);
+        IRExpression right = BuildUIntExpression(instruction.Operands[3]);
+        EmitMulti(program, BuildRegister(instruction.Operands[0]),
+            new IRExpression.MultiplyHighExpression { Left = left, Right = right, Signed = false },
+            BuildRegister(instruction.Operands[1]),
+            IntegerNode(IRExpression.IRIntrinsic.UMulBits, left, right));
+    }
+
+    private static IRExpression.IntrinsicExpression IntegerNode(IRExpression.IRIntrinsic op, params IRExpression[] args)
+    {
+        var expression = new IRExpression.IntrinsicExpression { Intrinsic = op };
+        expression.Arguments.AddRange(args);
+        return expression;
+    }
+
+    private void BuildIntegerMad(IRProgram program, Instruction instruction, bool signed)
+    {
+        Func<Operand, IRExpression> operand = signed ? BuildIntExpression : BuildUIntExpression;
+        Emit(program, instruction, IntegerNode(
+            signed ? IRExpression.IRIntrinsic.IMadBits : IRExpression.IRIntrinsic.UMadBits,
+            operand(instruction.Operands[1]), operand(instruction.Operands[2]), operand(instruction.Operands[3])));
+    }
 
     private void BuildDiv(IRProgram program, Instruction instruction) =>
         BuildTypedBinary(program, instruction, IRExpression.BinaryOperation.Divide, BuildExpression);
@@ -108,10 +122,10 @@ public partial class IRBuilder
         BuildFusedMultiplyAdd(program, instruction, BuildExpression);
 
     private void BuildIMad(IRProgram program, Instruction instruction) =>
-        BuildFusedMultiplyAdd(program, instruction, BuildIntExpression);
+        BuildIntegerMad(program, instruction, true);
 
     private void BuildUMad(IRProgram program, Instruction instruction) =>
-        BuildFusedMultiplyAdd(program, instruction, BuildUIntExpression);
+        BuildIntegerMad(program, instruction, false);
 
     // ===================== min / max =====================
 
@@ -122,16 +136,16 @@ public partial class IRBuilder
         BuildTypedBinaryIntrinsic(program, instruction, IRExpression.IRIntrinsic.Max, BuildExpression);
 
     private void BuildIMin(IRProgram program, Instruction instruction) =>
-        BuildTypedBinaryIntrinsic(program, instruction, IRExpression.IRIntrinsic.Min, BuildIntExpression);
+        BuildTypedBinaryIntrinsic(program, instruction, IRExpression.IRIntrinsic.IMinBits, BuildIntExpression);
 
     private void BuildIMax(IRProgram program, Instruction instruction) =>
-        BuildTypedBinaryIntrinsic(program, instruction, IRExpression.IRIntrinsic.Max, BuildIntExpression);
+        BuildTypedBinaryIntrinsic(program, instruction, IRExpression.IRIntrinsic.IMaxBits, BuildIntExpression);
 
     private void BuildUMin(IRProgram program, Instruction instruction) =>
-        BuildTypedBinaryIntrinsic(program, instruction, IRExpression.IRIntrinsic.Min, BuildUIntExpression);
+        BuildTypedBinaryIntrinsic(program, instruction, IRExpression.IRIntrinsic.UMinBits, BuildUIntExpression);
 
     private void BuildUMax(IRProgram program, Instruction instruction) =>
-        BuildTypedBinaryIntrinsic(program, instruction, IRExpression.IRIntrinsic.Max, BuildUIntExpression);
+        BuildTypedBinaryIntrinsic(program, instruction, IRExpression.IRIntrinsic.UMaxBits, BuildUIntExpression);
 
     // ===================== neg / abs =====================
 
@@ -140,18 +154,15 @@ public partial class IRBuilder
         Emit(program, instruction, new IRExpression.UnaryExpression
         {
             Operation = IRExpression.UnaryExpression.UnaryOperation.Negate,
-            Operand = BuildExpression(instruction.Operands[1])
+            Operand = IntegerNode(IRExpression.IRIntrinsic.AsFloat, BuildExpression(instruction.Operands[1]))
         });
     }
 
     // ineg: signed integer negate
     private void BuildINeg(IRProgram program, Instruction instruction)
     {
-        Emit(program, instruction, new IRExpression.UnaryExpression
-        {
-            Operation = IRExpression.UnaryExpression.UnaryOperation.Negate,
-            Operand = BuildIntExpression(instruction.Operands[1])
-        });
+        Emit(program, instruction, IntegerNode(IRExpression.IRIntrinsic.INegBits,
+            BuildIntExpression(instruction.Operands[1])));
     }
 
     private void BuildAbs(IRProgram program, Instruction instruction)
@@ -159,7 +170,7 @@ public partial class IRBuilder
         Emit(program, instruction, new IRExpression.UnaryExpression
         {
             Operation = IRExpression.UnaryExpression.UnaryOperation.Absolute,
-            Operand = BuildExpression(instruction.Operands[1])
+            Operand = IntegerNode(IRExpression.IRIntrinsic.AsFloat, BuildExpression(instruction.Operands[1]))
         });
     }
 
@@ -174,6 +185,7 @@ public partial class IRBuilder
             new IRExpression.BinaryExpression
             {
                 Operation = IRExpression.BinaryOperation.Add,
+                FloatOperands = true,
                 Left = new IRExpression.DotProductExpression
                 {
                     Left = BuildExpression(instruction.Operands[1]),
@@ -224,6 +236,7 @@ public partial class IRBuilder
         Emit(program, instruction, new IRExpression.IntrinsicExpression
         {
             Intrinsic = IRExpression.IRIntrinsic.Clamp01,
+            FloatOperands = true,
             Arguments = { inner }
         });
     }
@@ -232,6 +245,7 @@ public partial class IRBuilder
         BuildSaturated(program, instruction, new IRExpression.BinaryExpression
         {
             Operation = IRExpression.BinaryOperation.Add,
+            FloatOperands = true,
             Left = BuildExpression(instruction.Operands[1]),
             Right = BuildExpression(instruction.Operands[2])
         });
@@ -240,6 +254,7 @@ public partial class IRBuilder
         BuildSaturated(program, instruction, new IRExpression.BinaryExpression
         {
             Operation = IRExpression.BinaryOperation.Multiply,
+            FloatOperands = true,
             Left = BuildExpression(instruction.Operands[1]),
             Right = BuildExpression(instruction.Operands[2])
         });
@@ -247,6 +262,7 @@ public partial class IRBuilder
     private void BuildMadSat(IRProgram program, Instruction instruction) =>
         BuildSaturated(program, instruction, new IRExpression.FusedMultiplyAddExpression
         {
+            FloatOperands = true,
             A = BuildExpression(instruction.Operands[1]),
             B = BuildExpression(instruction.Operands[2]),
             C = BuildExpression(instruction.Operands[3])

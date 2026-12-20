@@ -15,7 +15,7 @@ public partial class IRBuilder
         program.Statements.Add(
             new IRStatement.IRIf
             {
-                Condition = BuildBoolExpression(instruction.Operands[0])
+                Condition = BuildBoolExpression(instruction.Operands[0], instruction.TestBoolean == InstructionTestBoolean.Zero)
             });
     }
 
@@ -89,7 +89,7 @@ public partial class IRBuilder
         program.Statements.Add(
             new IRStatement.IRBreak
             {
-                Condition = BuildBoolExpression(instruction.Operands[0])
+                Condition = BuildBoolExpression(instruction.Operands[0], instruction.TestBoolean == InstructionTestBoolean.Zero)
             });
     }
 
@@ -103,7 +103,7 @@ public partial class IRBuilder
         program.Statements.Add(
             new IRStatement.IRContinue
             {
-                Condition = BuildBoolExpression(instruction.Operands[0])
+                Condition = BuildBoolExpression(instruction.Operands[0], instruction.TestBoolean == InstructionTestBoolean.Zero)
             });
     }
 
@@ -121,7 +121,7 @@ public partial class IRBuilder
         program.Statements.Add(
             new IRStatement.IRReturn
             {
-                Condition = BuildBoolExpression(instruction.Operands[0])
+                Condition = BuildBoolExpression(instruction.Operands[0], instruction.TestBoolean == InstructionTestBoolean.Zero)
             });
     }
 
@@ -136,13 +136,20 @@ public partial class IRBuilder
     {
     }
 
-    // customdata (icb - immediate constant buffer) is consumed at parse
-    // time into Instruction.CustomData/CustomDataLength (see ShdrParser)
-    // and referenced by later immediate-constant-buffer operands; it has
-    // no standalone executable IR form, so there is nothing further to
-    // emit here beyond acknowledging the opcode.
+    // CUSTOMDATA class 3 is the inline immediate constant buffer (one per program).
     private void BuildCustomData(IRProgram program, Instruction instruction)
     {
+        if ((instruction.OpcodeToken >> 11) != 3u) return;
+        byte[]? data = instruction.CustomData;
+        if (data is null || data.Length == 0 || data.Length % 16 != 0 ||
+            instruction.CustomDataLength != (uint)(data.Length / 4 + 2))
+            throw new InvalidDataException("Invalid immediate constant buffer payload.");
+        if (program.Declarations.OfType<IRDeclaration.IRImmediateConstantBufferDeclaration>().Any())
+            throw new InvalidDataException("Multiple immediate constant buffers in one program.");
+        var words = new uint[data.Length / 4];
+        for (int i = 0; i < words.Length; i++)
+            words[i] = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(i * 4, 4));
+        program.Declarations.Add(new IRDeclaration.IRImmediateConstantBufferDeclaration { Words = words });
     }
 
     // ============================================================
@@ -158,9 +165,9 @@ public partial class IRBuilder
         EmitMulti(
             program,
             BuildRegister(instruction.Operands[0]),
-            new IRExpression.ConditionalExpression { Condition = condition, TrueExpression = src0, FalseExpression = src1 },
+            IntegerNode(IRExpression.IRIntrinsic.SelectWord, condition, src0, src1),
             BuildRegister(instruction.Operands[1]),
-            new IRExpression.ConditionalExpression { Condition = condition, TrueExpression = src1, FalseExpression = src0 });
+            IntegerNode(IRExpression.IRIntrinsic.SelectWord, condition, src1, src0));
     }
 
     // ============================================================
@@ -245,7 +252,7 @@ public partial class IRBuilder
         program.Statements.Add(
             new IRStatement.IRDiscard
             {
-                Condition = BuildBoolExpression(instruction.Operands[0])
+                Condition = BuildBoolExpression(instruction.Operands[0], instruction.TestBoolean == InstructionTestBoolean.Zero)
             });
     }
 
@@ -419,6 +426,13 @@ public partial class IRBuilder
     // InterlockedAdd(..., out original) compiles to the latter. Both shapes are
     // covered by the single BuildAtomic/BuildImmAtomic helpers below rather than
     // one method per opcode.
+    // Atomics consume 32-bit integer words. Only signed min/max require
+    // signed ordering; IAdd keeps a signed literal for readable arithmetic.
+    // Register operands remain unmodified until SSA type recovery.
+    private IRExpression BuildAtomicValue(Operand operand, IRStatement.AtomicOperation operation) =>
+        operation is IRStatement.AtomicOperation.IMin or IRStatement.AtomicOperation.IMax or IRStatement.AtomicOperation.IAdd
+            ? BuildIntExpression(operand) : BuildUIntExpression(operand);
+
     private void BuildAtomic(IRProgram program, Instruction instruction, IRStatement.AtomicOperation operation)
     {
         program.Statements.Add(
@@ -426,8 +440,8 @@ public partial class IRBuilder
             {
                 Operation = operation,
                 Resource = BuildRegister(instruction.Operands[0]),
-                Address = BuildExpression(instruction.Operands[1]),
-                Value = BuildExpression(instruction.Operands[2])
+                Address = BuildUIntExpression(instruction.Operands[1]),
+                Value = BuildAtomicValue(instruction.Operands[2], operation)
             });
     }
 
@@ -439,8 +453,8 @@ public partial class IRBuilder
                 Operation = operation,
                 ResultDestination = BuildRegister(instruction.Operands[0]),
                 Resource = BuildRegister(instruction.Operands[1]),
-                Address = BuildExpression(instruction.Operands[2]),
-                Value = BuildExpression(instruction.Operands[3])
+                Address = BuildUIntExpression(instruction.Operands[2]),
+                Value = BuildAtomicValue(instruction.Operands[3], operation)
             });
     }
 
@@ -496,9 +510,9 @@ public partial class IRBuilder
             {
                 Operation = IRStatement.AtomicOperation.CompareStore,
                 Resource = BuildRegister(instruction.Operands[0]),
-                Address = BuildExpression(instruction.Operands[1]),
-                CompareValue = BuildExpression(instruction.Operands[2]),
-                Value = BuildExpression(instruction.Operands[3])
+                Address = BuildUIntExpression(instruction.Operands[1]),
+                CompareValue = BuildUIntExpression(instruction.Operands[2]),
+                Value = BuildUIntExpression(instruction.Operands[3])
             });
     }
 
@@ -560,9 +574,9 @@ public partial class IRBuilder
                 Operation = IRStatement.AtomicOperation.CompareExchange,
                 ResultDestination = BuildRegister(instruction.Operands[0]),
                 Resource = BuildRegister(instruction.Operands[1]),
-                Address = BuildExpression(instruction.Operands[2]),
-                CompareValue = BuildExpression(instruction.Operands[3]),
-                Value = BuildExpression(instruction.Operands[4])
+                Address = BuildUIntExpression(instruction.Operands[2]),
+                CompareValue = BuildUIntExpression(instruction.Operands[3]),
+                Value = BuildUIntExpression(instruction.Operands[4])
             });
     }
 

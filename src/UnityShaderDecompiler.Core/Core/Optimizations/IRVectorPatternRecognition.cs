@@ -53,7 +53,7 @@ public static class IRVectorPatternRecognition
                 expr = folded;
         }
 
-        if (expr is IRExpression.BinaryExpression { Operation: IRExpression.BinaryOperation.Multiply } mul)
+        if (expr is IRExpression.BinaryExpression { Operation: IRExpression.BinaryOperation.Multiply, FloatOperands: true } mul)
         {
             IRExpression? normalized = TryRecognizeNormalize(mul.Left, mul.Right)
                 ?? TryRecognizeNormalize(mul.Right, mul.Left);
@@ -75,13 +75,21 @@ public static class IRVectorPatternRecognition
         if (rsqrt.Arguments.Count != 1 || rsqrt.Arguments[0] is not IRExpression.DotProductExpression dot)
             return null;
 
+        // Do not turn dp3 on a four-lane swizzle into normalize(float4).
+        // A mask read of exactly N lanes is the only proven narrow form.
+        if (dot.Left is not IRExpression.RegisterExpression { Register: { } source }
+            || (source.ComponentMode == Operand.OperandComponentMode.Mask
+                ? System.Numerics.BitOperations.PopCount((uint)source.Mask) != dot.Components
+                : source.ComponentMode != Operand.OperandComponentMode.Swizzle || dot.Components != 4))
+            return null;
+
         if (!StructurallyEqual(dot.Left, dot.Right))
             return null;
 
         if (!StructurallyEqual(dot.Left, vectorSide))
             return null;
 
-        var normalize = new IRExpression.IntrinsicExpression { Intrinsic = IRExpression.IRIntrinsic.Normalize };
+        var normalize = new IRExpression.IntrinsicExpression { Intrinsic = IRExpression.IRIntrinsic.Normalize, FloatOperands = true };
         normalize.Arguments.Add(vectorSide);
         return normalize;
     }
@@ -94,7 +102,7 @@ public static class IRVectorPatternRecognition
     private static IRExpression? TryFoldDotChain(IRExpression expr)
     {
         List<(IRExpression A, IRExpression B)>? terms = ExtractProductTerms(expr);
-        if (terms is null || terms.Count < 2)
+        if (terms is null || terms.Count < 2 || terms.Count > 4)
             return null;
 
         IRRegister? leftBase = TryGetComponentSeries(terms.Select(t => t.A).ToList());
@@ -115,26 +123,22 @@ public static class IRVectorPatternRecognition
     {
         switch (expr)
         {
-            case IRExpression.BinaryExpression { Operation: IRExpression.BinaryOperation.Multiply } mul:
+            case IRExpression.BinaryExpression { Operation: IRExpression.BinaryOperation.Multiply, FloatOperands: true } mul:
                 return new List<(IRExpression, IRExpression)> { (mul.Left, mul.Right) };
 
-            case IRExpression.FusedMultiplyAddExpression fma:
+            case IRExpression.FusedMultiplyAddExpression { FloatOperands: true } fma:
             {
-                List<(IRExpression, IRExpression)>? rest = ExtractProductTerms(fma.C) ?? new List<(IRExpression, IRExpression)>();
+                List<(IRExpression, IRExpression)>? rest = ExtractProductTerms(fma.C);
+                if (rest is null) return null;
 
-                // fma.C might be a plain non-product base case (e.g. the
-                // very first partial sum r0 = m00*v.x, folded via the
-                // Multiply case above already) or another fma/add — either
-                // way rest already reflects it via recursion; if C wasn't
-                // decomposable at all (e.g. a lone register/constant),
-                // ExtractProductTerms(C) returns null above, so treat that
-                // as "no more terms" only when C itself is not a product.
+                // A non-product accumulator is still part of the FMA. It
+                // cannot be dropped just to recognize a shorter dot chain.
                 var terms = new List<(IRExpression, IRExpression)> { (fma.A, fma.B) };
                 terms.AddRange(rest);
                 return terms;
             }
 
-            case IRExpression.BinaryExpression { Operation: IRExpression.BinaryOperation.Add } add:
+            case IRExpression.BinaryExpression { Operation: IRExpression.BinaryOperation.Add, FloatOperands: true } add:
             {
                 List<(IRExpression, IRExpression)>? left = ExtractProductTerms(add.Left);
                 List<(IRExpression, IRExpression)>? right = ExtractProductTerms(add.Right);
@@ -167,7 +171,7 @@ public static class IRVectorPatternRecognition
             if (series[i] is not IRExpression.RegisterExpression { Register: { ComponentMode: Operand.OperandComponentMode.Select1 } reg })
                 return null;
 
-            if (reg.Component != i)
+            if (reg.Component != i || reg.RelativeIndices.Any(index => index is not null))
                 return null;
 
             if (baseRegister is null)
@@ -200,6 +204,10 @@ public static class IRVectorPatternRecognition
             Modifier = baseRegister.Modifier,
         };
         whole.Indices.AddRange(baseRegister.Indices);
+        // Each source lane has its own SSA version. Combining the reads
+        // must not turn a versioned value into an uninitialized register.
+        for (int i = 0; i < series.Count; i++)
+            whole.SsaVersion[i] = ((IRExpression.RegisterExpression)series[i]).Register.SsaVersion[i];
         return whole;
     }
 

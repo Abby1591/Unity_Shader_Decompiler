@@ -193,7 +193,7 @@ public static class SpecTestVectors
             Throws(() => new DxbcFile().Load(lying), "lying TotalLength rejected");
         });
 
-        // ---- SFI0 (shader info; cTemps + cNumThreads carriers, spec §8) ----
+        // ---- SFI0 (64-bit shader feature flags) ----
         Case("SFI0 chunk", TestSfi0);
 
         // ---- PCON (patch-constant signature) ----
@@ -208,21 +208,23 @@ public static class SpecTestVectors
             : $"{s_failures} spec vector(s) FAILED.");
     }
 
-    // ---- SFI0 (spec §8 carrier for cTemps / cNumThreads) ----
+    // ---- SFI0: feature bitmask, not shader statistics ----
     private static void TestSfi0()
     {
-        var dxbc = DxbcWithChunk("SFI0", Sfi0ChunkBytes(cTemps: 12, tgx: 8, tgy: 4, tgz: 1));
+        const ulong flags = 0x8000000000002000UL;
+        var dxbc = DxbcWithChunk("SFI0", Sfi0ChunkBytes(flags));
         var file = new DxbcFile();
         file.Load(dxbc);
 
         Check(file.ShaderInfo is not null, "SFI0 parsed");
         if (file.ShaderInfo is { } s)
         {
-            Check(s.CTemps == 12, "SFI0 cTemps=12");
-            Check(s.CNumThreadsX == 8 && s.CNumThreadsY == 4 && s.CNumThreadsZ == 1,
-                "SFI0 cNumThreads=(8,4,1)");
+            Check(s.FeatureFlags == flags, "SFI0 all 64 feature bits preserved");
+            Check(s.RequiresViewportAndRtArrayIndexFromAnyShader, "SFI0 viewport/RT array index flag");
             Check(file.UnknownChunks.Count == 0, "SFI0 not treated as unknown");
         }
+        Throws(() => new DxbcFile().Load(DxbcWithChunk("SFI0", new byte[4])),
+            "short SFI0 rejected");
     }
 
     // ---- PCON (patch-constant signature, same element layout as OSGN) ----
@@ -379,17 +381,13 @@ public static class SpecTestVectors
         return blob;
     }
 
-    // SFI0 chunk payload: 35 u32 fields. CTemps at index 7, cNumThreads X/Y/Z
-    // at indices 17/18/19.
-    private static byte[] Sfi0ChunkBytes(uint cTemps, uint tgx, uint tgy, uint tgz)
+    // SFI0 payload is one little-endian unsigned 64-bit feature mask.
+    private static byte[] Sfi0ChunkBytes(ulong flags)
     {
-        var buf = new byte[35 * 4];
-        void Set(int idx, uint v) => Array.Copy(BitConverter.GetBytes(v), 0, buf, idx * 4, 4);
-        Set(7, cTemps);
-        Set(17, tgx);
-        Set(18, tgy);
-        Set(19, tgz);
-        return buf;
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(flags);
+        return ms.ToArray();
     }
 
     // PCON patch-constant signature payload (OSGN element layout).

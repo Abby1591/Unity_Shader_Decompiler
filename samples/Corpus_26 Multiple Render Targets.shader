@@ -16,6 +16,8 @@ Shader "Corpus/26 Multiple Render Targets"
             ZWrite On
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma vertex vert
+            #pragma fragment frag
             cbuffer _GlobalsCB_b0
             {
                 float4 _MainTex_ST : packoffset(c2);
@@ -63,7 +65,6 @@ Shader "Corpus/26 Multiple Render Targets"
                 float4 sv_Target6 : SV_Target6;
                 float4 sv_Target7 : SV_Target7;
             };
-            #pragma vertex vert
             program1Output vert(program1Input i)
             {
                 program1Output o = (program1Output)0;
@@ -73,21 +74,20 @@ Shader "Corpus/26 Multiple Render Targets"
                 o.texcoord2.xyz = worldPos_xyzw_1.xyz;
                 o.sv_Position0.xyzw = UnityObjectToClipPos(worldPos_xyzw_1);
                 o.texcoord0.xy = (mad(i.texcoord0.xyxx, _MainTex_ST.xyxx, _MainTex_ST.zwzz)).xy;
-                float worldNormal_x_7 = dot(i.normal0.xyzx, unity_WorldToObject[0].xyzx);
-                float worldNormal_y_7 = dot(i.normal0.xyzx, unity_WorldToObject[1].xyzx);
-                float worldNormal_z_7 = dot(i.normal0.xyzx, unity_WorldToObject[2].xyzx);
-                float r0_w_7 = dot(float4(worldNormal_x_7, worldNormal_y_7, worldNormal_z_7, worldNormal_x_7), float4(worldNormal_x_7, worldNormal_y_7, worldNormal_z_7, worldNormal_x_7));
+                float worldNormal_x_7 = dot(i.normal0.xyz, unity_WorldToObject[0].xyz);
+                float worldNormal_y_7 = dot(i.normal0.xyz, unity_WorldToObject[1].xyz);
+                float worldNormal_z_7 = dot(i.normal0.xyz, unity_WorldToObject[2].xyz);
+                float r0_w_7 = dot((float4(worldNormal_x_7, worldNormal_y_7, worldNormal_z_7, worldNormal_x_7)).xyz, (float4(worldNormal_x_7, worldNormal_y_7, worldNormal_z_7, worldNormal_x_7)).xyz);
                 float r0_w_8 = rsqrt(r0_w_7);
                 o.texcoord1.xyz = ((r0_w_8.xxxx * float4(worldNormal_x_7, worldNormal_y_7, worldNormal_z_7, worldNormal_x_7))).xyz;
                 return o;
             }
-            #pragma fragment frag
             program3Output frag(program3Input i)
             {
                 program3Output o = (program3Output)0;
                 float4 r0_xyzw_1 = _MainTex.Sample(sampler_MainTex, (i.texcoord0.xyxx).xy);
                 o.sv_Target0.xyzw = (r0_xyzw_1 * _Color);
-                float4 unitWorldNormal_xyzw_4 = ((rsqrt(dot(i.texcoord1.xyzx, i.texcoord1.xyzx))).xxxx * i.texcoord1.xyzx);
+                float4 unitWorldNormal_xyzw_4 = ((rsqrt(dot(i.texcoord1.xyz, i.texcoord1.xyz))).xxxx * i.texcoord1.xyzx);
                 float unitWorldNormal_x_4 = unitWorldNormal_xyzw_4.x;
                 float unitWorldNormal_y_2 = unitWorldNormal_xyzw_4.y;
                 float unitWorldNormal_z_2 = unitWorldNormal_xyzw_4.z;

@@ -31,3 +31,22 @@ __pycache__/
 
 #opencode
 /.opencode/
+
+# Local recovery artifacts (not source fixtures)
+/Recovered/
+/Converted/
+/ShaderInput/
+/Compiled03*/
+/Recovery03*/
+/Roundtrip03*/
+/Reports03*/
+/experiments/
+/Recovery_Patch*.diff
+/Recovery_Patch*_Audit.json
+/Recovery03*.zip
+/Variants03*.zip
+/*.log
+
+# Patch backup and rejected hunks
+*.orig
+*.rej

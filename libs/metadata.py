@@ -113,6 +113,7 @@ class ShaderMetadata:
                             "name": index_to_name.get(v.get("m_NameIndex"), ""),
                             "offset": parameter_offset(v),
                             "dim": v.get("m_Dim", 0),
+                            "serializedType": v.get("m_Type"),
                             "arraySize": v.get("m_ArraySize", 0),
                         }
                         if (entry["name"], entry["offset"]) not in seen:
@@ -235,6 +236,7 @@ class ShaderMetadata:
                         "name": index_to_name.get(v.get("m_NameIndex"), ""),
                         "offset": parameter_offset(v),
                         "dim": v.get("m_Dim", 0),
+                        "serializedType": v.get("m_Type"),
                         "arraySize": v.get("m_ArraySize", 0),
                     })
                 for m in b.get("m_MatrixParams", []) or []:

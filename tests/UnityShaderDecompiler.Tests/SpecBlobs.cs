@@ -69,19 +69,13 @@ internal static class SpecBlobs
         return blob;
     }
 
-    /// <summary>
-    /// SFI0 chunk payload: 35 u32 fields. CTemps at index 7, cNumThreads
-    /// X/Y/Z at indices 17/18/19.
-    /// </summary>
-    public static byte[] Sfi0ChunkBytes(uint cTemps, uint tgx, uint tgy, uint tgz)
+    /// <summary>Real SFI0 payload: a 64-bit little-endian feature mask.</summary>
+    public static byte[] Sfi0ChunkBytes(ulong flags)
     {
-        var buf = new byte[35 * 4];
-        void Set(int idx, uint v) => Array.Copy(BitConverter.GetBytes(v), 0, buf, idx * 4, 4);
-        Set(7, cTemps);
-        Set(17, tgx);
-        Set(18, tgy);
-        Set(19, tgz);
-        return buf;
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(flags);
+        return ms.ToArray();
     }
 
     /// <summary>PCON patch-constant signature payload (OSGN element layout).</summary>

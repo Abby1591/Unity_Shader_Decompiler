@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -87,7 +88,7 @@ public static partial class HlslPrettyPrinter
         HlslPropertyKind.Color => "Color",
         HlslPropertyKind.Vector => "Vector",
         HlslPropertyKind.Float => "Float",
-        HlslPropertyKind.Range when p.Range is { } r => $"Range({r.Min}, {r.Max})",
+        HlslPropertyKind.Range when p.Range is { } r => FormattableString.Invariant($"Range({r.Min}, {r.Max})"),
         // Range with no recovered bounds (metadata carried no default value,
         // so min/max slots are absent) — emit as Float rather than
         // fabricate a (0,1) that might be wrong.
@@ -115,8 +116,8 @@ public static partial class HlslPrettyPrinter
             float x = p.DefaultComponents[0], y = p.DefaultComponents[1],
                   z = p.DefaultComponents[2], w = p.DefaultComponents[3];
             return p.Kind is HlslPropertyKind.Color or HlslPropertyKind.Vector
-                ? $"({x},{y},{z},{w})"
-                : x.ToString();
+                ? FormattableString.Invariant($"({x},{y},{z},{w})")
+                : x.ToString(CultureInfo.InvariantCulture);
         }
 
         if (p.DefaultValue is not { } dv || dv.ValueKind != JsonValueKind.Object)
@@ -128,8 +129,8 @@ public static partial class HlslPrettyPrinter
         double W() => dv.TryGetProperty("w", out var w) ? w.GetDouble() : 0;
 
         return p.Kind is HlslPropertyKind.Color or HlslPropertyKind.Vector
-            ? $"({X()},{Y()},{Z()},{W()})"
-            : X().ToString();
+            ? FormattableString.Invariant($"({X()},{Y()},{Z()},{W()})")
+            : X().ToString(CultureInfo.InvariantCulture);
     }
 
     // ---------- Stage 5: SubShader ----------
@@ -184,6 +185,12 @@ public static partial class HlslPrettyPrinter
 
         PrintTags(sb, pass.Tags, indent: "            ");
         PrintRenderState(sb, pass.State);
+        if (pass.ExactVariantCases.Count > 0)
+        {
+            PrintExactVariantProgram(sb, pass, fuseTemps, stripRegisterBindings);
+            sb.Append("        }\n");
+            return;
+        }
 
         // A pass whose program is not in the blob (no decompiled functions)
         // keeps its name, tags, render state and index, but gets no HLSL:
@@ -215,6 +222,8 @@ public static partial class HlslPrettyPrinter
             int value = (int)pass.Target;
             sb.Append("            #pragma target ").Append(value / 10).Append('.').Append(value % 10).Append('\n');
         }
+
+        PrintRecoveredEntryPragmas(sb, pass);
 
         if (pass.Variants.Count > 0)
         {
@@ -252,22 +261,19 @@ public static partial class HlslPrettyPrinter
             .OrderByDescending(v => v.Keywords.Count)
             .ThenBy(v => string.Join(" ", v.Keywords), StringComparer.Ordinal)
             .ToList();
-        for (int i = 0; i < variants.Count; i++)
+        var renderedVariants = new List<(string Condition, string Body)>();
+        foreach (var variant in variants)
         {
-            sb.Append("            ").Append(i == 0 ? "#if " : "#elif ")
-              .Append(string.Join(" && ", variants[i].Keywords.Select(k => $"defined({k})")))
-              .Append('\n');
-            PrintVariantBody(sb, variants[i], pass, fuseTemps, cbufferRenames);
+            var body = new StringBuilder();
+            PrintVariantBody(body, variant, pass, fuseTemps, cbufferRenames);
+            renderedVariants.Add((string.Join(" && ", variant.Keywords.Select(k => $"defined({k})")), body.ToString()));
         }
-
-        if (variants.Count > 0)
-            sb.Append("            #else\n");
-        PrintStageFunctions(sb,
+        var baseBody = new StringBuilder();
+        PrintStageFunctions(baseBody,
             pass.VertexFunction, pass.FragmentFunction, pass.GeometryFunction,
             pass.HullFunction, pass.DomainFunction, pass.ComputeFunction,
             pass.Structs, pass, fuseTemps, cbufferRenames);
-        if (variants.Count > 0)
-            sb.Append("            #endif\n");
+        WriteRecoveredVariantBodies(sb, renderedVariants, baseBody.ToString());
 
         sb.Append("            ENDHLSL\n");
         sb.Append("        }\n");
@@ -297,41 +303,42 @@ public static partial class HlslPrettyPrinter
         var stageInterpolators = new Dictionary<string, string>();
 
         foreach (HlslStructNode s in structs)
-            PrintStruct(sb, s);
+        {
+            // Integer varyings between rasterizing stages and a fragment
+            // shader must not be interpolated. Do not mark vertex inputs or
+            // fragment render-target outputs as varying fields.
+            bool varying = s.Name == vertex?.OutputStruct?.Name || s.Name == fragment?.InputStruct?.Name
+                || s.Name == geometry?.OutputStruct?.Name || s.Name == domain?.OutputStruct?.Name;
+            PrintStruct(sb, s, varying);
+        }
 
         if (vertex is not null)
         {
-            sb.Append("            #pragma vertex vert\n");
-            PrintFunction(sb, vertex, pass.Cbuffers, fuseTemps, stageOutputs: stageInterpolators, resources: pass.Resources, cbufferRenames: cbufferRenames);
+            PrintFunction(sb, vertex, pass.CbuffersFor(vertex), fuseTemps, stageOutputs: stageInterpolators, resources: pass.ResourcesFor(vertex), cbufferRenames: cbufferRenames);
         }
         if (fragment is not null)
         {
-            sb.Append("            #pragma fragment frag\n");
-            PrintFunction(sb, fragment, pass.Cbuffers, fuseTemps, stageInputs: stageInterpolators, resources: pass.Resources, cbufferRenames: cbufferRenames);
+            PrintFunction(sb, fragment, pass.CbuffersFor(fragment), fuseTemps, stageInputs: stageInterpolators, resources: pass.ResourcesFor(fragment), cbufferRenames: cbufferRenames);
         }
         if (geometry is not null)
         {
-            sb.Append("            #pragma geometry geom\n");
-            PrintFunction(sb, geometry, pass.Cbuffers, fuseTemps, resources: pass.Resources, cbufferRenames: cbufferRenames);
+            PrintFunction(sb, geometry, pass.CbuffersFor(geometry), fuseTemps, resources: pass.ResourcesFor(geometry), cbufferRenames: cbufferRenames);
         }
         if (hull is not null)
         {
             // The patch-constant program must be defined before the hull
             // entry point that names it in [patchconstantfunc].
             if (hull.PatchConstantFunction is { } patchConstant)
-                PrintFunction(sb, patchConstant, pass.Cbuffers, fuseTemps, resources: pass.Resources, cbufferRenames: cbufferRenames);
-            sb.Append("            #pragma hull hull\n");
-            PrintFunction(sb, hull, pass.Cbuffers, fuseTemps, resources: pass.Resources, cbufferRenames: cbufferRenames);
+                PrintFunction(sb, patchConstant, pass.CbuffersFor(patchConstant), fuseTemps, resources: pass.ResourcesFor(patchConstant), cbufferRenames: cbufferRenames);
+            PrintFunction(sb, hull, pass.CbuffersFor(hull), fuseTemps, resources: pass.ResourcesFor(hull), cbufferRenames: cbufferRenames);
         }
         if (domain is not null)
         {
-            sb.Append("            #pragma domain domain\n");
-            PrintFunction(sb, domain, pass.Cbuffers, fuseTemps, resources: pass.Resources, cbufferRenames: cbufferRenames);
+            PrintFunction(sb, domain, pass.CbuffersFor(domain), fuseTemps, resources: pass.ResourcesFor(domain), cbufferRenames: cbufferRenames);
         }
         if (compute is not null)
         {
-            sb.Append("            #pragma kernel comp\n");
-            PrintFunction(sb, compute, pass.Cbuffers, fuseTemps, resources: pass.Resources, cbufferRenames: cbufferRenames);
+            PrintFunction(sb, compute, pass.CbuffersFor(compute), fuseTemps, resources: pass.ResourcesFor(compute), cbufferRenames: cbufferRenames);
         }
     }
 
@@ -358,9 +365,9 @@ public static partial class HlslPrettyPrinter
             || s.PropertyRefs.ContainsKey("offsetFactor")
             || s.PropertyRefs.ContainsKey("offsetUnits"))
             sb.Append("            Offset ")
-              .Append(StateValue(s, "offsetFactor", s.OffsetFactor.ToString()))
+              .Append(StateValue(s, "offsetFactor", s.OffsetFactor.ToString(CultureInfo.InvariantCulture)))
               .Append(", ")
-              .Append(StateValue(s, "offsetUnits", s.OffsetUnits.ToString())).Append('\n');
+              .Append(StateValue(s, "offsetUnits", s.OffsetUnits.ToString(CultureInfo.InvariantCulture))).Append('\n');
 
         if (s.Blend.SrcBlend != HlslBlendMode.One || s.Blend.DstBlend != HlslBlendMode.Zero
             || s.PropertyRefs.ContainsKey("blend.srcBlend")
@@ -485,6 +492,7 @@ public static partial class HlslPrettyPrinter
     private static Dictionary<string, string> BuildCbufferRenameMap(HlslPassNode pass)
     {
         var renames = new Dictionary<string, string>();
+        if (pass.UsesRecoveredCbuffers) return renames;
 
         // Collect all variables per slot with their full metadata.
         // key = slot, value = list of (name, offset, sizeBytes, stage, isMatrix)
@@ -556,14 +564,14 @@ public static partial class HlslPrettyPrinter
         return renames;
     }
 
-    private static void PrintResource(StringBuilder sb, HlslResourceNode res, bool stripRegisterBindings, Dictionary<string, string>? cbufferRenames = null)
+    private static void PrintResource(StringBuilder sb, HlslResourceNode res, bool stripRegisterBindings, Dictionary<string, string>? cbufferRenames = null, HlslCBufferVariable? extentPadding = null)
     {
         // Unity standard cbuffers are assigned to per-stage slots by Unity's
         // compiler from the cbuffer NAME alone — an explicit register binding
         // would conflict when vertex and fragment map the same name to
         // different slots (e.g. UnityPerCamera at b0 in vertex, b1 in
         // fragment).  Only emit register(bN) for non-Unity cbuffers.
-        string reg = stripRegisterBindings && res.Kind is HlslResourceKind.Texture or HlslResourceKind.Sampler
+        string reg = res.RecoveryAutoBind ? "" : stripRegisterBindings && res.Kind is HlslResourceKind.Texture or HlslResourceKind.Sampler
             ? ""
             : (res.Kind == HlslResourceKind.ConstantBuffer && IsUnityCbuffer(res.Name))
                 ? ""
@@ -579,10 +587,22 @@ public static partial class HlslPrettyPrinter
                 // same name causes "Duplicate constant buffer declaration".
                 // Rename them while keeping ALL variables and the register
                 // binding so the bytecode still reads from the correct slot.
-                string cbufferName = IsUnityCbuffer(res.Name)
+                string cbufferName = !res.RecoveryAutoBind && IsUnityCbuffer(res.Name)
                     ? $"_{res.Name.TrimStart('_')}CB_b{res.Slot}"
                     : res.Name;
 
+                // 03C.4: these types are synthetic names, but member names,
+                // declaration order, stride and array extent are binary-backed.
+                foreach (var v in res.Variables.Where(v => v.StructureArray is not null))
+                {
+                    var structure = v.StructureArray!;
+                    sb.Append("            struct ").Append(structure.TypeName).Append("\n            {\n");
+                    for (int field = 0; field < structure.Fields.Length; field++)
+                        sb.Append("                ").Append(structure.MatrixAt(field) ? "column_major " : "").Append(structure.FieldTypeAt(field)).Append(" ").Append(structure.Fields[field]).Append(";\n");
+                    sb.Append("            };\n");
+                }
+                if (res.RecoveryFallback)
+                    sb.Append("            // WARNING: unresolved cbuffer reads; placeholder, not original runtime data.\n");
                 sb.Append("            cbuffer ").Append(cbufferName);
                 if (!string.IsNullOrEmpty(reg))
                     sb.Append(" : ").Append(reg);
@@ -674,7 +694,7 @@ public static partial class HlslPrettyPrinter
                         continue;
                     }
 
-                    sb.Append("                ").Append(v.TypeName).Append(' ').Append(v.Name);
+                    sb.Append("                ").Append(v.PhysicalMatrixColumns ? "column_major " : "").Append(v.TypeName).Append(' ').Append(v.Name);
                     if (v.ArraySize is { } arrLen)
                         sb.Append('[').Append(arrLen).Append(']');
 
@@ -706,6 +726,16 @@ public static partial class HlslPrettyPrinter
                     }
                     sb.Append(";\n");
                 }
+                // 03C.3a: the exact-pair stereo extent is a declaration-only
+                // reservation, not a recovered member or an operand target.
+                // Do not emit it if explicit offsets were abandoned or if
+                // member renaming dropped any declarations.
+                if (extentPadding is { ArraySize: { } paddingCount } && needPackoffset && skipNames.Count == 0)
+                {
+                    sb.Append("                // Recovery 03C.3a: preserve binary-declared cbuffer extent; unused reserved tail.\n");
+                    sb.Append("                float4 ").Append(extentPadding.Name).Append('[').Append(paddingCount)
+                        .Append("] : packoffset(c").Append(extentPadding.Offset / 16).Append(");\n");
+                }
                 sb.Append("            };\n");
                 break;
 
@@ -720,7 +750,14 @@ public static partial class HlslPrettyPrinter
                 break;
 
             case HlslResourceKind.Uav:
-                sb.Append("            ").Append(res.TypeHint ?? "RWTexture2D").Append(' ').Append(res.Name).Append(" : ").Append(reg).Append(";\n");
+                if (res.UavRecoveryDiagnostic is { } diagnostic)
+                    sb.Append("            // UAV u").Append(res.Slot).Append(": ").Append(diagnostic).Append('\n');
+                if (res.TypeHint is null)
+                    break; // No guessed texture for an unknown layout.
+                sb.Append("            ");
+                if (res.UavGloballyCoherent) sb.Append("globallycoherent ");
+                sb.Append(res.TypeHint).Append(' ').Append(res.Name)
+                    .Append(" : register(u").Append(res.Slot).Append(");\n");
                 break;
         }
     }
@@ -746,12 +783,14 @@ public static partial class HlslPrettyPrinter
 
     // ---------- Stage 8: Structs ----------
 
-    private static void PrintStruct(StringBuilder sb, HlslStructNode s)
+    private static void PrintStruct(StringBuilder sb, HlslStructNode s, bool varying)
     {
         sb.Append("            struct ").Append(s.Name).Append("\n            {\n");
         foreach (HlslFieldNode f in s.Fields)
         {
-            sb.Append("                ").Append(f.TypeHint).Append(' ').Append(f.Name);
+            sb.Append("                ");
+            if (varying && IsIntegerUserVarying(f)) sb.Append("nointerpolation ");
+            sb.Append(f.TypeHint).Append(' ').Append(f.Name);
             if (f.ArraySize > 0)
                 sb.Append('[').Append(f.ArraySize).Append(']');
             sb.Append(" : ").Append(f.Semantic).Append(";\n");
@@ -767,6 +806,13 @@ public static partial class HlslPrettyPrinter
     private sealed class PrintContext
     {
         public HashSet<string> Declared { get; } = new();
+        // Per-function identifiers: semantic labels are hints, not storage identities.
+        public Dictionary<(IRStorageLocation Location, string Lanes, int? Version), string> TempIdentifiers { get; } = new();
+        public Dictionary<string, (IRStorageLocation Location, string Lanes, int? Version)> TempIdentifierOwners { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, IRValueType> IntegerLocals { get; } = new();
+        public HashSet<string> RecoveredMergeLocals { get; } = new();
+        public Dictionary<(IRStorageLocation Location, int Version), IRValueType> IntegerLanes { get; } = new();
 
         // Cbuffer layout from the ShaderLab metadata (slot -> buffer),
         // used to render RDEF-less cbN[slot] reads as real variable names.
@@ -804,6 +850,7 @@ public static partial class HlslPrettyPrinter
         // output fields named by OSGN.
         public Dictionary<uint, HlslPatchConstantField> PatchConstantFields { get; init; } = new();
         public bool IsPatchConstantFunction { get; init; }
+        public int ImmediateConstantCount { get; init; }
 
         // Unity source macros whose recognized bytecode idioms were reverted
         // to macro calls (e.g. UnityObjectToClipPos). The printer emits a
@@ -821,6 +868,10 @@ public static partial class HlslPrettyPrinter
         // emits the same name the declaration used (Unity-recognised inline
         // names like "sampler_linear_clamp" instead of bare "s0").
         public Dictionary<int, string> SamplerNameBySlot { get; } = new();
+        public Dictionary<int, string> UavNameBySlot { get; } = new();
+        public Dictionary<int, HlslResourceNode> UavResourceBySlot { get; } = new();
+        public int AtomicSequence { get; set; }
+        public Dictionary<int, string> CbufferFallbackNames { get; } = new();
 
         // Texture variable name by register slot — used so RenderRegisterRead
         // emits the Property-matched name (e.g. "_MainTex") instead of "t0".
@@ -936,6 +987,7 @@ public static partial class HlslPrettyPrinter
             OutputElements = fn.OutputElementsByRegister,
             PatchConstantFields = fn.PatchConstantFields,
             IsPatchConstantFunction = fn.IsPatchConstantFunction,
+            ImmediateConstantCount = (fn.ImmediateConstantWords?.Length ?? 0) / 4,
         };
         if (cbufferRenames is not null)
             foreach (var (old, fresh) in cbufferRenames)
@@ -943,6 +995,8 @@ public static partial class HlslPrettyPrinter
         if (resources is not null)
             foreach (HlslResourceNode res in resources)
             {
+                if (res.RecoveryFallback && res.Variables.Count == 1)
+                    ctx.CbufferFallbackNames[(int)res.Slot] = res.Variables[0].Name;
                 if (res.Kind == HlslResourceKind.Texture)
                 {
                     ctx.TextureTypeBySlot[(int)res.Slot] = res.TypeHint ?? "Texture2D";
@@ -950,15 +1004,24 @@ public static partial class HlslPrettyPrinter
                 }
                 if (res.Kind == HlslResourceKind.Sampler)
                     ctx.SamplerNameBySlot[(int)res.Slot] = res.Name;
+                if (res.Kind == HlslResourceKind.Uav)
+                {
+                    ctx.UavNameBySlot[(int)res.Slot] = res.Name;
+                    ctx.UavResourceBySlot[(int)res.Slot] = res;
+                }
             }
 
         if (fn.OutputStruct is not null)
             sb.Append("                ").Append(outType).Append(" o = (").Append(outType).Append(")0;\n");
 
+        PrintImmediateConstantBuffer(sb, fn.ImmediateConstantWords);
+
         HlslSemanticNaming.Apply(fn.Statements, cbuffers, stageInputs, stageOutputs);
 
         if (fuseTemps)
             HlslFuseTemps.Apply(fn.Statements, MaxFuseNodes);
+
+        RecoverIntegerLocals(fn.Statements, ctx);
 
         // Buffer the body so the Unity macro defines collected during
         // printing (ctx.Macros) can be emitted ahead of the statements that

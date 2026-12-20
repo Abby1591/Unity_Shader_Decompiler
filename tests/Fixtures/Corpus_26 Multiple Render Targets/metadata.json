@@ -214,6 +214,26 @@
             "unity_MatrixVP": 6,
             "unity_ObjectToWorld": 4,
             "unity_WorldToObject": 5
+          },
+          "programBindings": {
+            "Vertex": {
+              "1": {
+                "textures": [],
+                "buffers": []
+              }
+            },
+            "Fragment": {
+              "3": {
+                "textures": [
+                  {
+                    "name": "_MainTex",
+                    "slot": 0,
+                    "samplerSlot": 0
+                  }
+                ],
+                "buffers": []
+              }
+            }
           }
         }
       ]

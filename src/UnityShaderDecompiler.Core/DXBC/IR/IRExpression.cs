@@ -132,6 +132,9 @@ public abstract class IRExpression
     {
         public BinaryOperation Operation { get; init; }
 
+        // The consuming DXBC opcode, not the current storage of its operands.
+        public bool FloatOperands { get; init; }
+
         public IRExpression Left { get; init; } = null!;
 
         public IRExpression Right { get; init; } = null!;
@@ -147,7 +150,10 @@ public abstract class IRExpression
                 BinaryOperation.LessEqual => IRValueType.Bool,
                 BinaryOperation.LogicalAnd => IRValueType.Bool,
                 BinaryOperation.LogicalOr => IRValueType.Bool,
-                _ => Left.Type == Right.Type ? Left.Type : IRValueType.Unknown,
+                BinaryOperation.BitwiseAnd or BinaryOperation.BitwiseOr or BinaryOperation.BitwiseXor
+                    or BinaryOperation.LeftShift or BinaryOperation.UnsignedRightShift => IRValueType.UInt,
+                BinaryOperation.SignedRightShift => IRValueType.Int,
+                _ => FloatOperands ? IRValueType.Float : Left.Type == Right.Type ? Left.Type : IRValueType.Unknown,
             };
 
         public override string ToString()
@@ -177,7 +183,7 @@ public abstract class IRExpression
                 _ => "?"
             };
 
-            return $"({Left} {op} {Right})";
+            return FloatOperands ? $"f32({Left} {op} {Right})" : $"({Left} {op} {Right})";
         }
     }
     
@@ -196,9 +202,12 @@ public abstract class IRExpression
         public IRExpression Operand { get; init; } = null!;
 
         public override IRValueType Type =>
-            Operation == UnaryOperation.LogicalNot
-                ? IRValueType.Bool
-                : Operand.Type;
+            Operation switch
+            {
+                UnaryOperation.LogicalNot => IRValueType.Bool,
+                UnaryOperation.BitwiseNot => IRValueType.UInt,
+                _ => Operand.Type,
+            };
 
         public override string ToString()
         {
@@ -303,11 +312,50 @@ public abstract class IRExpression
         EvalCentroid,
         EvalSampleIndex,
         EvalSnapped,
+
+        // Recovery 02B.3: preserve the numeric domain of DXBC instructions.
+        IAddBits,
+        ISubBits,
+        IMulBits,
+        IMadBits,
+        IMinBits,
+        IMaxBits,
+        INegBits,
+        UMulBits,
+        UMadBits,
+        UMinBits,
+        UMaxBits,
+        SignedToFloat,
+        UnsignedToFloat,
+        FloatToSigned,
+        FloatToUnsigned,
+
+        // Recovery 02D.2: DXBC word masks are not HLSL bool values.
+        FloatEqualMask,
+        FloatNotEqualMask,
+        FloatGreaterEqualMask,
+        FloatLessThanMask,
+        SignedEqualMask,
+        SignedNotEqualMask,
+        SignedGreaterEqualMask,
+        SignedLessThanMask,
+        UnsignedGreaterEqualMask,
+        UnsignedLessThanMask,
+        TestWordNonZero,
+        TestWordZero,
+        SelectWord,
+
+        // Recovery 02D.3: explicit source modifier domains.
+        UNegBits,
+        FloatNegBits,
+        FloatAbsBits,
     }
 
     public sealed class IntrinsicExpression : IRExpression
     {
         public IRIntrinsic Intrinsic { get; init; }
+
+        public bool FloatOperands { get; init; }
 
         public List<IRExpression> Arguments { get; } = new();
 
@@ -321,6 +369,15 @@ public abstract class IRExpression
         public override IRValueType Type =>
             Intrinsic switch
             {
+                IRIntrinsic.IAddBits or IRIntrinsic.ISubBits or IRIntrinsic.IMulBits or IRIntrinsic.IMadBits or IRIntrinsic.IMinBits or IRIntrinsic.IMaxBits or IRIntrinsic.INegBits or IRIntrinsic.FloatToSigned => IRValueType.Int,
+                IRIntrinsic.UMulBits or IRIntrinsic.UMadBits or IRIntrinsic.UMinBits or IRIntrinsic.UMaxBits or IRIntrinsic.UNegBits or IRIntrinsic.FloatToUnsigned => IRValueType.UInt,
+                IRIntrinsic.SignedToFloat or IRIntrinsic.UnsignedToFloat or IRIntrinsic.FloatNegBits or IRIntrinsic.FloatAbsBits => IRValueType.Float,
+                IRIntrinsic.FloatEqualMask or IRIntrinsic.FloatNotEqualMask or IRIntrinsic.FloatGreaterEqualMask or IRIntrinsic.FloatLessThanMask or IRIntrinsic.SignedEqualMask or IRIntrinsic.SignedNotEqualMask or IRIntrinsic.SignedGreaterEqualMask or IRIntrinsic.SignedLessThanMask or IRIntrinsic.UnsignedGreaterEqualMask or IRIntrinsic.UnsignedLessThanMask => IRValueType.UInt,
+                IRIntrinsic.TestWordNonZero or IRIntrinsic.TestWordZero => IRValueType.Bool,
+                IRIntrinsic.SelectWord => IRValueType.Unknown,
+                IRIntrinsic.AsInt => IRValueType.Int,
+                IRIntrinsic.AsUInt => IRValueType.UInt,
+                IRIntrinsic.AsFloat => IRValueType.Float,
                 IRIntrinsic.CastFloat => IRValueType.Float,
                 IRIntrinsic.CastInt   => IRValueType.Int,
                 IRIntrinsic.CastUInt  => IRValueType.UInt,
@@ -343,12 +400,12 @@ public abstract class IRExpression
                 IRIntrinsic.FirstBitLow => IRValueType.Int,
                 IRIntrinsic.CheckAccessFullyMapped => IRValueType.Bool,
 
-                _ => GetFirstArgumentType()
+                _ => FloatOperands ? IRValueType.Float : GetFirstArgumentType()
             };
 
         public override string ToString()
         {
-            return $"{Intrinsic}({string.Join(", ", Arguments)})";
+            return $"{Intrinsic}{(FloatOperands ? "_f32" : "")}({string.Join(", ", Arguments)})";
         }
     }
 
@@ -360,10 +417,11 @@ public abstract class IRExpression
         public IRExpression A { get; init; } = null!;
         public IRExpression B { get; init; } = null!;
         public IRExpression C { get; init; } = null!;
+        public bool FloatOperands { get; init; }
 
-        public override IRValueType Type => A.Type == B.Type && B.Type == C.Type ? A.Type : IRValueType.Unknown;
+        public override IRValueType Type => FloatOperands ? IRValueType.Float : A.Type == B.Type && B.Type == C.Type ? A.Type : IRValueType.Unknown;
 
-        public override string ToString() => $"fma({A}, {B}, {C})";
+        public override string ToString() => $"{(FloatOperands ? "fma_f32" : "fma")}({A}, {B}, {C})";
     }
 
     // High half of a 32x32 -> 64 widening multiply (imul_hi / umul_hi).
@@ -454,7 +512,7 @@ public abstract class IRExpression
 
         public override string ToString()
         {
-            return $"dot({Left}, {Right})";
+            return $"dot{Components}({Left}, {Right})";
         }
     }
 
@@ -534,6 +592,7 @@ public abstract class IRExpression
         SamplePos,
         BufInfo,
         CheckAccessFullyMapped,
+        LoadStructured, // separate element index and byte offset
     }
 
     public sealed class TextureOperationExpression : IRExpression

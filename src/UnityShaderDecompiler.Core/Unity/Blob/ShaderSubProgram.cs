@@ -10,43 +10,75 @@ public class ShaderSubProgram
         public string[] m_LocalKeywords;
         public byte[] m_ProgramCode;
         
-        public ShaderSubProgram(BinaryReader reader)
-        {
-            //LoadGpuProgramFromData
-            //201509030 - Unity 5.3
-            //201510240 - Unity 5.4
-            //201608170 - Unity 5.5
-            //201609010 - Unity 5.6, 2017.1 & 2017.2
-            //201708220 - Unity 2017.3, Unity 2017.4 & Unity 2018.1
-            //201802150 - Unity 2018.2 & Unity 2018.3
-            //201806140 - Unity 2019.1~2021.1
-            //202012090 - Unity 2021.2
-            m_Version = reader.ReadInt32();
-            m_ProgramType = (ShaderGpuProgramType)reader.ReadInt32();
-            reader.BaseStream.Position += 12;
-            if (m_Version >= 201608170)
-            {
-                reader.BaseStream.Position += 4;
-            }
-            var m_KeywordsSize = reader.ReadInt32();
-            m_Keywords = new string[m_KeywordsSize];
-            for (int i = 0; i < m_KeywordsSize; i++)
-            {
-                m_Keywords[i] = reader.ReadAlignedString();
-            }
-            if (m_Version >= 201806140 && m_Version < 202012090)
-            {
-                var m_LocalKeywordsSize = reader.ReadInt32();
-                m_LocalKeywords = new string[m_LocalKeywordsSize];
-                for (int i = 0; i < m_LocalKeywordsSize; i++)
-                {
-                    m_LocalKeywords[i] = reader.ReadAlignedString();
-                }
-            }
-            m_ProgramCode = reader.ReadUInt8Array();
-            reader.AlignStream();
+        public ShaderSubProgram(BinaryReader reader) : this(reader, reader.BaseStream.Length) { }
 
-            //TODO
+        // The serialized entry has its own end, independent of the blob's end.
+        // Validate every length before allocating; ReadBytes can otherwise
+        // allocate based on a parameter record misread as a program header.
+        internal ShaderSubProgram(BinaryReader reader, long entryEnd)
+        {
+            if (entryEnd < reader.BaseStream.Position || entryEnd > reader.BaseStream.Length)
+                throw new InvalidDataException("Invalid shader subprogram boundary.");
+
+            m_Version = ReadInt32(reader, entryEnd);
+            m_ProgramType = (ShaderGpuProgramType)ReadInt32(reader, entryEnd);
+            Skip(reader, entryEnd, 12 + (m_Version >= 201608170 ? 4 : 0));
+            m_Keywords = ReadKeywords(reader, entryEnd);
+            m_LocalKeywords = m_Version >= 201806140 && m_Version < 202012090
+                ? ReadKeywords(reader, entryEnd) : Array.Empty<string>();
+            m_ProgramCode = ReadArray(reader, entryEnd);
+            Align(reader, entryEnd);
+        }
+
+        private static void Require(BinaryReader reader, long end, long count)
+        {
+            if (count < 0 || count > end - reader.BaseStream.Position)
+                throw new InvalidDataException("Shader subprogram field exceeds entry boundary.");
+        }
+
+        private static int ReadInt32(BinaryReader reader, long end)
+        {
+            Require(reader, end, sizeof(int));
+            return reader.ReadInt32();
+        }
+
+        private static void Skip(BinaryReader reader, long end, long count)
+        {
+            Require(reader, end, count);
+            reader.BaseStream.Position += count;
+        }
+
+        private static void Align(BinaryReader reader, long end)
+        {
+            // Preserve the original absolute stream alignment, even when
+            // the enclosing entry begins at a non-aligned offset.
+            Skip(reader, end, (4 - (reader.BaseStream.Position & 3)) & 3);
+        }
+
+        private static byte[] ReadArray(BinaryReader reader, long end)
+        {
+            int count = ReadInt32(reader, end);
+            Require(reader, end, count);
+            if (count == 0) return Array.Empty<byte>();
+            byte[] data = reader.ReadBytes(count);
+            if (data.Length != count) throw new EndOfStreamException();
+            return data;
+        }
+
+        private static string[] ReadKeywords(BinaryReader reader, long end)
+        {
+            int count = ReadInt32(reader, end);
+            // Every keyword needs at least a four-byte length prefix.
+            Require(reader, end, (long)count * sizeof(int));
+            if (count == 0) return Array.Empty<string>();
+            var result = new string[count];
+            for (int i = 0; i < count; i++)
+            {
+                byte[] bytes = ReadArray(reader, end);
+                Align(reader, end);
+                result[i] = Encoding.UTF8.GetString(bytes);
+            }
+            return result;
         }
 
         public string Export()

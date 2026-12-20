@@ -27,10 +27,16 @@ public sealed class UnityShaderBlob
 
     // §14 Classifier decision tree, in spec order. Depth-capped for wire frames.
     public static UnityShaderBlob Parse(byte[] data, string source = "unknown")
-        => ParseRecursive(data, source, depth: 0);
+        => ParseRecursive(data, source, depth: 0, inventoryOnly: false, out _);
 
-    private static UnityShaderBlob ParseRecursive(byte[] data, string source, int depth)
+    // Reuse the container decoded by classification instead of decoding it twice.
+    internal static UnityShaderBlob ParseForDecompiler(byte[] data, string source, bool inventoryOnly, out DxbcFile? parsedDxbc)
+        => ParseRecursive(data, source, depth: 0, inventoryOnly, out parsedDxbc);
+
+    private static UnityShaderBlob ParseRecursive(byte[] data, string source, int depth,
+        bool inventoryOnly, out DxbcFile? parsedDxbc)
     {
+        parsedDxbc = null;
         var blob = new UnityShaderBlob
         {
             RawBytes = data,
@@ -51,7 +57,7 @@ public sealed class UnityShaderBlob
 
             var payload = new byte[size];
             Buffer.BlockCopy(data, 12, payload, 0, payload.Length);
-            return ParseRecursive(payload, source, depth + 1);
+            return ParseRecursive(payload, source, depth + 1, inventoryOnly, out parsedDxbc);
         }
 
         // 2. Compute: first u64 == 0xffffffffffffffff AND second u64 == 1.
@@ -70,7 +76,7 @@ public sealed class UnityShaderBlob
             blob.Kind = UnityShaderBlobKind.NonCompute;
             blob.Header = h;
             blob.Dxbc = Slice(data, h.DxbcOffset);
-            ValidateDxbc(blob.Dxbc);
+            parsedDxbc = ValidateDxbc(blob.Dxbc, inventoryOnly);
             return blob;
         }
 
@@ -81,7 +87,7 @@ public sealed class UnityShaderBlob
         {
             blob.Kind = UnityShaderBlobKind.RawVariant;
             blob.Dxbc = Slice(data, 1);
-            ValidateDxbc(blob.Dxbc);
+            parsedDxbc = ValidateDxbc(blob.Dxbc, inventoryOnly);
             return blob;
         }
 
@@ -98,8 +104,10 @@ public sealed class UnityShaderBlob
 
     // Re-validates the DXBC header, version, and chunk table (throws
     // InvalidDataException on any malformed length/offset — no partial commit).
-    private static void ValidateDxbc(byte[] dxbc)
+    private static DxbcFile ValidateDxbc(byte[] dxbc, bool inventoryOnly)
     {
-        new DxbcFile().Load(dxbc);
+        var parsed = new DxbcFile();
+        parsed.Load(dxbc, inventoryOnly);
+        return parsed;
     }
 }

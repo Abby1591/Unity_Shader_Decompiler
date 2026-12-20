@@ -31,7 +31,7 @@ public static partial class HlslPrettyPrinter
                 {
                     if (!ctx.Declared.Add(name))
                         continue; // already in scope — don't redeclare
-                    sb.Append(pad).Append(DeclType(comps)).Append(' ').Append(name).Append(";\n");
+                    sb.Append(pad).Append(LocalDeclType(name, comps, ctx)).Append(' ').Append(name).Append(";\n");
                 }
 
                 sb.Append(pad).Append("if (").Append(RenderCondition(iff.Condition, ctx)).Append(")\n");
@@ -68,7 +68,7 @@ public static partial class HlslPrettyPrinter
                 {
                     if (!ctx.Declared.Add(name))
                         continue; // already in scope — don't redeclare
-                    sb.Append(pad).Append(DeclType(comps)).Append(' ').Append(name).Append(";\n");
+                    sb.Append(pad).Append(LocalDeclType(name, comps, ctx)).Append(' ').Append(name).Append(";\n");
                 }
 
                 sb.Append(pad).Append("[loop]\n").Append(pad).Append("while (true)\n").Append(pad).Append("{\n");
@@ -90,9 +90,9 @@ public static partial class HlslPrettyPrinter
                 {
                     if (!ctx.Declared.Add(name))
                         continue;
-                    sb.Append(pad).Append(DeclType(comps)).Append(' ').Append(name).Append(";\n");
+                    sb.Append(pad).Append(LocalDeclType(name, comps, ctx)).Append(' ').Append(name).Append(";\n");
                 }
-                sb.Append(pad).Append("switch (").Append(RenderCondition(sw.Selector, ctx)).Append(")\n").Append(pad).Append("{\n");
+                sb.Append(pad).Append("switch (").Append(RenderNumericBitView(sw.Selector, IRValueType.Int, ctx)).Append(")\n").Append(pad).Append("{\n");
                 var switchScope = new HashSet<string>(ctx.Declared);
                 foreach (HlslSwitchCase c in sw.Cases)
                 {
@@ -133,9 +133,14 @@ public static partial class HlslPrettyPrinter
                 break;
 
             case HlslMemoryStoreStatement ms:
+                if (TryPrintScalarStructuredStore(sb, ms, pad, ctx)) break;
                 sb.Append(pad).Append(RenderRegisterRead(ms.Resource, ctx))
                   .Append('[').Append(RenderExpression(ms.Address, ctx)).Append("] = ")
                   .Append(RenderExpression(ms.Value, ctx)).Append(";\n");
+                break;
+
+            case HlslRawStatement { Source: IRStatement.IRAtomicOp atomic }:
+                PrintAtomic(sb, atomic, pad, ctx);
                 break;
 
             case HlslRawStatement raw:
@@ -185,6 +190,15 @@ public static partial class HlslPrettyPrinter
 
     private static string BaseIdentifier(IRRegister reg, PrintContext ctx)
     {
+        // The printer's local map includes any collision-safe declaration
+        // rename; it must take precedence over a raw RDEF symbolic name.
+        if (reg.RegisterType == RegisterType.Resource && ctx.TextureNameBySlot.TryGetValue((int)reg.Index, out string? boundTexture))
+            return boundTexture;
+        if (reg.RegisterType == RegisterType.Sampler && ctx.SamplerNameBySlot.TryGetValue((int)reg.Index, out string? boundSampler))
+            return boundSampler;
+        if ((reg.RegisterType is RegisterType.Uav or RegisterType.UnorderedAccessView)
+            && ctx.UavNameBySlot.TryGetValue((int)reg.Index, out string? boundUav))
+            return boundUav;
         if (reg.SymbolicName is not null)
             return reg.SymbolicName;
 
@@ -201,6 +215,7 @@ public static partial class HlslPrettyPrinter
                 ? sName
                 : $"s{reg.Index}",
             RegisterType.ConstantBuffer => CbufferElementName(reg, ctx),
+            RegisterType.Uav or RegisterType.UnorderedAccessView => $"u{reg.Index}",
             _ => $"{reg.RegisterType.ToString().ToLowerInvariant()}{reg.Index}",
         };
     }
@@ -220,7 +235,8 @@ public static partial class HlslPrettyPrinter
             ? (reg.Indices[1] != 0 ? $"{RenderExpression(relative, ctx)} + {reg.Indices[1]}" : RenderExpression(relative, ctx))
             : reg.Indices[1].ToString();
 
-        return $"cb{reg.Indices[0]}_values[{elem}]";
+        string name = ctx.CbufferFallbackNames.GetValueOrDefault((int)reg.Indices[0], $"cb{reg.Indices[0]}_values");
+        return $"{name}[{elem}]";
     }
 
     // The full cbuffer read, in priority order:
@@ -240,86 +256,163 @@ public static partial class HlslPrettyPrinter
 
         if (reg.Indices.Count >= 2
             && ctx.Cbuffers.TryGetValue((int)reg.Indices[0], out CbufferMetadata? cb)
-            && ResolveCbufferRead(cb, reg) is { } named)
-        {
-            // Try exact match first.
-            if (ctx.CbufferVarRenames.TryGetValue(named, out string? renamed))
-                return renamed;
-
-            // Try prefix match: ResolveCbufferRead may return
-            // "varName.swizzle" but the rename map stores bare "varName".
-            foreach (var (old, fresh) in ctx.CbufferVarRenames)
-            {
-                if (named == old || named.StartsWith(old + ".") || named.StartsWith(old + "["))
-                    return named.Replace(old, fresh);
-            }
-
+            && ResolveCbufferRead(cb, reg, renames: ctx.CbufferVarRenames,
+                relativeIndex: (cb.VerifiedDynamicStructureSlots > 0 || reg.ProvenRelativeCbufferIndices is not null || reg.ProvenRelativeCbufferAlignment != 0) && reg.RelativeIndices[1] is { } relative
+                    ? RenderNumericBitView(relative, IRValueType.UInt, ctx) : null) is { } named)
             return named;
-        }
 
         return CbufferElementName(reg, ctx) + MaskOrSwizzleSuffix(reg);
     }
 
-    // Maps a cbN[reg] register read (plus its component swizzle) onto a
-    // metadata variable by byte range, producing the HLSL identifier:
-    //   - whole-variable read            -> bare name (_M_map_ST)
-    //   - partial vector read            -> name + relative swizzle (_Color.xz)
-    //   - matrix row read                -> name[row] (+ swizzle)
-    // Array variables defer to the cbN_values fallback.
-    // Returns null when no listed variable covers the read (partial layout).
-    internal static string? ResolveCbufferRead(CbufferMetadata cb, IRRegister reg)
+    // Preserve the old single-member path; if a packed register read spans
+    // several members, resolve each lane independently from the same layout.
+    // Do not assume padding is a variable, or invent an unbound value.
+    // The naming heuristic can opt out of constructors: it needs identifiers.
+    internal static string? ResolveCbufferRead(CbufferMetadata cb, IRRegister reg,
+        bool allowComposite = true, IReadOnlyDictionary<string, string>? renames = null,
+        IRValueType view = IRValueType.Float, string? relativeIndex = null)
     {
+        if (reg.Indices.Count < 2) return null;
+        if (reg.RelativeIndices.Any(r => r is not null))
+            return allowComposite ? ResolvePackedStructureRead(cb, reg, relativeIndex, renames, view)
+                ?? ResolveMixedLodStructureRead(cb, reg, relativeIndex, renames, view)
+                ?? ResolveAlignedMatrixStructureRead(cb, reg, relativeIndex, renames, view)
+                ?? ResolveDeclaredStructureRead(cb, reg, relativeIndex, renames, view)
+                ?? ResolveProvenArrayRead(cb, reg, relativeIndex, renames, view) : null;
         int[] comps = ReadComponentIndices(reg).ToArray();
-        if (comps.Length == 0)
-            return null;
-
-        var distinct = comps.Distinct().OrderBy(c => c).ToArray();
-        uint elem = reg.Indices[1];
-        uint byteStart = elem * 16 + (uint)distinct[0] * 4;
-        uint byteEnd = elem * 16 + (uint)distinct[^1] * 4 + 4;
-
-        CbufferVariableMetadata? best = null;
-        int bestSize = int.MaxValue;
-        foreach (CbufferVariableMetadata v in cb.Variables)
+        if (comps.Length == 0 || comps.Any(c => c < 0 || c > 3)) return null;
+        long slotStart = (long)reg.Indices[1] * 16;
+        if (cb.VerifiedDynamicStructureSlots > 0 && reg.Indices[1] >= (uint)cb.VerifiedDynamicStructureSlots)
+            return null; // No named runtime member authorized beyond the raw declaration.
+        // Structure access is an expression, not a semantic naming hint.
+        if (cb.Variables.Any(v => v.StructureArray is not null) &&
+            (!allowComposite || reg.Indices.Count != 2 || reg.SymbolicName is not null || reg.Indices[0] != (uint)cb.Slot)) return null;
+        foreach (var v in cb.Variables.OrderBy(x => x.SizeBytes))
         {
-            if ((long)v.Offset <= byteStart && (long)v.Offset + v.SizeBytes >= byteEnd && v.SizeBytes < bestSize)
+            if (ResolveCbufferMember(v, slotStart, comps, renames, allowComposite) is { } member)
+                return allowComposite ? CbufferBitView(member, v.ScalarType, view) : member;
+        }
+
+        if (!allowComposite || comps.Length < 2) return null;
+        // Each read lane must match exactly one real member. Array padding,
+        // holes, and ambiguous layouts keep the existing diagnostic fallback.
+        var values = new List<string>(comps.Length);
+        foreach (int component in comps)
+        {
+            string? value = null;
+            foreach (var v in cb.Variables)
             {
-                best = v;
-                bestSize = v.SizeBytes;
+                if (ResolveCbufferMember(v, slotStart, new[] { component }, renames) is not { } member) continue;
+                if (value is not null) return null;
+                value = CbufferBitView(member, v.ScalarType, view);
             }
+            if (value is null) return null;
+            values.Add(value);
         }
+        // Do not numerically convert mixed int/float members in a constructor.
+        // Each component above is already a bit reinterpretation in the view.
+        return $"{TypeName(view, comps.Length)}({string.Join(", ", values)})";
+    }
 
-        if (best is null)
-            return null;
+    private static string CbufferBitView(string value, string scalarType, IRValueType view)
+    {
+        string target = view switch { IRValueType.Int => "int", IRValueType.UInt => "uint", _ => "float" };
+        return scalarType == target ? value : $"as{target}({value})";
+    }
 
-        uint rel = byteStart - (uint)best.Offset;
-        string letters = string.Concat(comps.Select(c => ComponentLetters[c]));
-        string swizzle = distinct.Length == 4 && distinct[0] == 0 && distinct[^1] == 3
-            ? ""
-            : "." + letters;
+    private static bool IsCbufferWordRead(IRExpression e, PrintContext ctx) => e switch
+    {
+        IRExpression.RegisterExpression r => TypedCbuffer(r.Register, ctx) is not null,
+        IRExpression.SwizzleExpression s => IsCbufferWordRead(s.Value, ctx),
+        _ => false,
+    };
 
-        if (best.IsMatrix || best.RowCount > 0)
+    private static CbufferMetadata? TypedCbuffer(IRRegister r, PrintContext ctx)
+        => r.RegisterType == RegisterType.ConstantBuffer && r.SymbolicName is null
+            && r.Modifier == ShdrParser.OperandModifier.None && r.Indices.Count >= 2
+            && ctx.Cbuffers.TryGetValue((int)r.Indices[0], out var cb)
+            && cb.Variables.Any(v => v.ScalarType == "int") ? cb : null;
+
+
+    private static string RenameCbufferMember(string member, IReadOnlyDictionary<string, string>? renames)
+    {
+        if (renames is null) return member;
+        if (renames.TryGetValue(member, out string? exact)) return exact;
+        foreach (var (old, fresh) in renames)
+            if (member.StartsWith(old + ".", StringComparison.Ordinal) ||
+                member.StartsWith(old + "[", StringComparison.Ordinal))
+                return fresh + member[old.Length..];
+        return member;
+    }
+
+    // Resolve only reads fully contained in one metadata member. For arrays,
+    // padding is excluded. A physical column is a row of transpose(M).
+    // Semantic naming requests still receive legacy identifier hints, not HLSL expressions.
+    private static string? ResolveCbufferMember(CbufferVariableMetadata v, long slotStart, int[] comps,
+        IReadOnlyDictionary<string,string>? renames = null, bool renderColumns = true)
+    {
+        if (v.Offset < 0 || v.SizeBytes <= 0 || string.IsNullOrEmpty(v.Name)) return null;
+        if (v.StructureArray is { } structure)
         {
-            if (best.ArraySize > 0)
-                return null; // array-of-matrices: defer to cbN_values fallback
-
-            uint row = rel / 16;
-            return $"{best.Name}[{row}]{swizzle}";
+            long local = slotStart - v.Offset;
+            if (local < 0 || local % 16 != 0 || local >= v.SizeBytes || structure.Stride <= 0) return null;
+            long index = local / structure.Stride;
+            int slot = (int)(local % structure.Stride / 16);
+            if (structure.PackedWidths is not null)
+                return PackedStructureSlot(v, slot, index.ToString(System.Globalization.CultureInfo.InvariantCulture), comps, renames);
+            if (structure.LodFadeTail)
+            {
+                if (structure.Stride != 80 || structure.Fields.Length != 2 || slot > 4) return null;
+                string root = $"{v.Name}[{index}]";
+                if (slot == 4)
+                {
+                    if (comps.Any(c => c >= 2)) return null; // padding is not a named value
+                    string tail = root + "." + structure.Fields[1];
+                    if (!comps.SequenceEqual(Enumerable.Range(0, 2)))
+                        tail += "." + string.Concat(comps.Select(c => ComponentLetters[c]));
+                    return RenameCbufferMember(tail, renames);
+                }
+                string matrixName = root + "." + structure.Fields[0];
+                string column = renderColumns ? MatrixColumnAccess(matrixName, slot.ToString(), renames) : matrixName + $"[{slot}]";
+                if (!comps.SequenceEqual(Enumerable.Range(0, 4)))
+                    column += "." + string.Concat(comps.Select(c => ComponentLetters[c]));
+                return renderColumns ? column : RenameCbufferMember(column, renames);
+            }
+            if (structure.Stride != structure.Fields.Length * structure.FieldSlots * 16) return null;
+            int field = slot / structure.FieldSlots;
+            string access = $"{v.Name}[{index}].{structure.Fields[field]}";
+            if (structure.MatrixFields)
+                access = renderColumns ? MatrixColumnAccess(access, (slot % structure.FieldSlots).ToString(), renames)
+                    : access + $"[{slot % structure.FieldSlots}]";
+            string result = comps.SequenceEqual(Enumerable.Range(0, 4)) ? access
+                : access + "." + string.Concat(comps.Select(c => ComponentLetters[c]));
+            return structure.MatrixFields && renderColumns ? result : RenameCbufferMember(result, renames);
         }
-
-        if (best.ArraySize > 0)
-            return null; // array reads: defer to cbN_values fallback
-
-        // Read covers the whole variable — but only when the read is NOT a
-        // broadcast (repeated components). A swizzle like .xxyz on a float3
-        // ADDS a component and must keep its suffix; dropping it narrows the
-        // expression (float3) so a later .w read on the result breaks.
-        if (comps.Length == distinct.Length && bestSize == distinct.Length * 4 && rel == 0)
-            return best.Name;
-
-        int vsc = (int)(rel / 4);
-        string letters2 = string.Concat(comps.Select(c => ComponentLetters[vsc + (c - distinct[0])]));
-        return best.Name + "." + letters2;
+        bool matrix = v.IsMatrix || v.RowCount > 0;
+        int width = matrix ? 4 : Math.Clamp(v.Dim, 1, 4);
+        int stride = matrix ? v.Rows * 16 : 16;
+        var offsets = comps.Select(c => slotStart + c * 4 - v.Offset).ToArray();
+        if (offsets.Any(o => o < 0 || o >= v.SizeBytes)) return null;
+        int arrayIndex = 0;
+        if (v.ArraySize > 0)
+        {
+            arrayIndex = (int)(offsets[0] / stride);
+            if (arrayIndex >= v.ArraySize || offsets.Any(o => o / stride != arrayIndex)) return null;
+            offsets = offsets.Select(o => o - arrayIndex * stride).ToArray();
+        }
+        string name = v.Name + (v.ArraySize > 0 ? $"[{arrayIndex}]" : "");
+        if (matrix)
+        {
+            int row = (int)(offsets[0] / 16);
+            if (row >= v.Rows || offsets.Any(o => o / 16 != row)) return null;
+            name = v.PhysicalMatrixColumns && renderColumns ? MatrixColumnAccess(name, row.ToString(), renames) : name + $"[{row}]";
+            offsets = offsets.Select(o => o % 16).ToArray();
+        }
+        if (offsets.Any(o => o % 4 != 0 || o / 4 >= width)) return null;
+        var lanes = offsets.Select(o => (int)(o / 4)).ToArray();
+        if (!lanes.SequenceEqual(Enumerable.Range(0, width)))
+            name += "." + string.Concat(lanes.Select(c => ComponentLetters[c]));
+        return v.PhysicalMatrixColumns && renderColumns ? name : RenameCbufferMember(name, renames);
     }
 
     // Component indices the read touches, in order (with repeats for a
@@ -369,11 +462,38 @@ public static partial class HlslPrettyPrinter
     // by either dropping the copy or declaring the scalar uninitialized.
     private static string ScalarIdentifier(IRRegister reg, int component, PrintContext ctx)
     {
+        return LocalIdentifier(reg, [component], ctx);
+    }
+
+    // Allocate the final identifier, not the semantic base label. Different
+    // registers can have the same label, component mask and SSA counter.
+    // All declaration paths, type recovery, phi hoisting and scalar reads
+    // must use this same allocator. A phi copy to the same storage/version
+    // intentionally reuses the identifier even if its label differs.
+    private static string LocalIdentifier(IRRegister reg, List<int> active, PrintContext ctx)
+    {
+        string letters = string.Concat(active.Select(c => ComponentLetters[c]));
         string bare = BaseIdentifier(reg, ctx);
-        int? version = reg.SsaVersion[component];
-        return version is { } v
-            ? $"{bare}_{ComponentLetters[component]}_{v}"
-            : $"{bare}_{ComponentLetters[component]}";
+        int? version = reg.SsaVersion[active[0]];
+        string tail = version is { } v ? $"_{letters}_{v}" : $"_{letters}";
+        string candidate = bare + tail;
+        // This fix concerns ordinary SSA temporaries. Dynamically indexed
+        // storage requires its own address model; do not collapse it here.
+        if (reg.RegisterType != RegisterType.Temp || reg.RelativeIndices.Any(i => i is not null))
+            return candidate;
+        var identity = (LocationOf(reg, active[0]), letters, version);
+        if (ctx.TempIdentifiers.TryGetValue(identity, out string? existing))
+            return existing;
+        int collision = 0;
+        while (ctx.TempIdentifierOwners.ContainsKey(candidate))
+        {
+            ++collision;
+            string suffix = collision == 1 ? $"_r{reg.Index}" : $"_r{reg.Index}_{collision}";
+            candidate = bare + suffix + tail;
+        }
+        ctx.TempIdentifiers.Add(identity, candidate);
+        ctx.TempIdentifierOwners.Add(candidate, identity);
+        return candidate;
     }
 
     // Reads a Temp/IndexableTemp register for use on the RHS of an
@@ -420,13 +540,21 @@ public static partial class HlslPrettyPrinter
             string readLetters = declared.Count == 1
                 ? new string('x', active.Count)
                 : string.Concat(active.Select(c => ComponentLetters[declared.IndexOf(c)]));
-            string declaredLetters = string.Concat(declared.Select(c => ComponentLetters[c]));
-            return declaredLetters == readLetters
+            return ComponentLetters[..declared.Count] == readLetters
                 ? firstName
                 : $"{firstName}.{readLetters}";
         }
 
-        return $"float{active.Count}({string.Join(", ", resolved.Select(r => ComponentView(r.Name, r.Active, r.Comp)))})";
+        IRValueType readType = RenderedRegisterType(reg, ctx);
+        string LaneValue(string name, List<int> lanes, int component)
+        {
+            string value = ComponentView(name, lanes, component);
+            // A heterogeneous DXBC register has no single HLSL integer type.
+            // Assemble its raw words rather than numerically converting integers.
+            return readType == IRValueType.Unknown && ctx.IntegerLocals.ContainsKey(name)
+                ? $"asfloat({value})" : value;
+        }
+        return $"{TypeName(readType, active.Count)}({string.Join(", ", resolved.Select(r => LaneValue(r.Name, r.Active, r.Comp)))})";
     }
 
     // Renders one component of a declared name: a scalar declaration
@@ -545,7 +673,10 @@ public static partial class HlslPrettyPrinter
             RegisterType.ConstantBuffer =>
                 RenderCbufferRead(reg, ctx),
 
-            RegisterType.Resource or RegisterType.Sampler or RegisterType.Uav =>
+            RegisterType.ImmediateConstantBuffer =>
+                RenderImmediateConstantRead(reg, IRValueType.Float, ctx),
+
+            RegisterType.Resource or RegisterType.Sampler or RegisterType.Uav or RegisterType.UnorderedAccessView =>
                 // Texture/sampler/UAV objects are not vector values — the
                 // DXBC operand swizzle on a resource handle is meaningless
                 // (and t0.xyzw.Sample would never compile).
@@ -800,10 +931,7 @@ public static partial class HlslPrettyPrinter
         if (active.Count > 1 && !sameVersion)
             return null;
 
-        string letters = string.Concat(active.Select(c => ComponentLetters[c]));
-        string bare = BaseIdentifier(dest, ctx);
-        int? version = dest.SsaVersion[active[0]];
-        return version is { } v ? $"{bare}_{letters}_{v}" : $"{bare}_{letters}";
+        return LocalIdentifier(dest, active, ctx);
     }
 
     private static IEnumerable<string> RenderAssignmentLines(IRRegister dest, IRExpression expr, PrintContext ctx)
@@ -857,7 +985,11 @@ public static partial class HlslPrettyPrinter
             yield break;
         }
 
-        string rawRhs = RenderExpression(expr, ctx);
+        string? mergeName = SingleDestName(dest, active, ctx);
+        bool typedMerge = mergeName is not null && ctx.RecoveredMergeLocals.Contains(mergeName);
+        string rawRhs = typedMerge
+            ? RenderNumericBitView(expr, ctx.IntegerLocals[mergeName!], ctx)
+            : RenderExpression(expr, ctx);
 
         // DXBC computes full-lane expressions (the source operand's 4-wide
         // swizzle) regardless of how many components the destination
@@ -880,10 +1012,8 @@ public static partial class HlslPrettyPrinter
 
         if (active.Count == 1 || sameVersion)
         {
-            string letters = string.Concat(active.Select(c => ComponentLetters[c]));
-            string bare = BaseIdentifier(dest, ctx);
             int? version = dest.SsaVersion[active[0]];
-            string name = version is { } v ? $"{bare}_{letters}_{v}" : $"{bare}_{letters}";
+            string name = LocalIdentifier(dest, active, ctx);
 
             // Register the identifier this write declares for each written
             // component so later reads reference this same name (swizzling
@@ -895,8 +1025,9 @@ public static partial class HlslPrettyPrinter
                 foreach (int c in active)
                     ctx.DeclaredViews[(LocationOf(dest, c), vv)] = (name, active);
 
+            if (!typedMerge) rhs = LocalAssignmentValue(name, rhs, IntegerExpressionType(expr, ctx, rendered: true), ctx);
             yield return ctx.Declared.Add(name)
-                ? $"{DeclType(active.Count)} {name} = {rhs};"
+                ? $"{LocalDeclType(name, active.Count, ctx)} {name} = {rhs};"
                 : $"{name} = {rhs};";
             yield break;
         }
@@ -913,8 +1044,10 @@ public static partial class HlslPrettyPrinter
             string scalarName = ScalarIdentifier(dest, c, ctx);
             if (dest.SsaVersion[c] is { } v)
                 ctx.DeclaredViews[(LocationOf(dest, c), v)] = (scalarName, new List<int> { c });
-            string line = $"{scalarName} = {ExtractComponent(expr, c, ctx)};";
-            yield return ctx.Declared.Add(scalarName) ? $"float {line}" : line;
+            string component = ExtractComponent(expr, c, ctx, out var sourceType);
+            string value = LocalAssignmentValue(scalarName, component, sourceType, ctx);
+            string line = $"{scalarName} = {value};";
+            yield return ctx.Declared.Add(scalarName) ? $"{LocalDeclType(scalarName, 1, ctx)} {line}" : line;
         }
     }
 
@@ -926,8 +1059,9 @@ public static partial class HlslPrettyPrinter
     // resolve the position regardless of the lane count. Non-temp renders
     // (fields, cbuffers, intrinsics) are always full-width, so a plain
     // letter swizzle on the rendered value is correct there.
-    private static string ExtractComponent(IRExpression expr, int component, PrintContext ctx)
+    private static string ExtractComponent(IRExpression expr, int component, PrintContext ctx, out IRValueType sourceType)
     {
+        sourceType = IntegerExpressionType(expr, ctx, rendered: true);
         IRExpression inner = expr;
         int pos = component;
         while (inner is IRExpression.SwizzleExpression sw)
@@ -947,8 +1081,23 @@ public static partial class HlslPrettyPrinter
                 Operand.OperandComponentMode.Select1 => r.Component,
                 _ => pos,
             };
-            return ResolveComponent(r, source, ctx);
+            sourceType = RenderedLaneType(r, source, ctx);
+            string value = ResolveComponent(r, source, ctx);
+            if (r.Modifier != ShdrParser.OperandModifier.None)
+            {
+                if (sourceType != IRValueType.Unknown) value = $"asfloat({value})";
+                sourceType = IRValueType.Unknown;
+                value = ApplyRegisterModifier(r.Modifier, value);
+            }
+            return value;
         }
+        // Scalar word operations and structured loads broadcast into any
+        // destination lane. Never select .y/.z/.w from a scalar result.
+        if ((inner is IRExpression.TextureOperationExpression { Operation: IRExpression.TextureOperation.LoadStructured }
+             || inner is IRExpression.IntrinsicExpression intrinsic && (IsWordMask(intrinsic.Intrinsic)
+                 || intrinsic.Intrinsic == IRExpression.IRIntrinsic.SelectWord))
+            && ExpressionWidth(inner, ctx) == 1)
+            return RenderExpression(inner, ctx);
         return $"({RenderExpression(expr, ctx)}).{ComponentLetters[component]}";
     }
 
@@ -1000,6 +1149,8 @@ public static partial class HlslPrettyPrinter
         IRExpression.DotProductExpression => 1,
         IRExpression.SwizzleExpression s => Math.Max(1, s.Components.Count),
         IRExpression.MatrixVectorMultiplyExpression mv => Math.Max(1, mv.Rows.Count),
+        IRExpression.TextureOperationExpression { Operation: IRExpression.TextureOperation.LoadStructured } structured
+            => StructuredLoadWidth(structured, ctx),
         IRExpression.TextureOperationExpression tex => TextureOpWidth(tex.Operation),
         _ => 1,
     };
@@ -1026,8 +1177,8 @@ public static partial class HlslPrettyPrinter
     // a suffix), so treat an unsuffixed non-temp read as 4 here.
     private static string RenderCondition(IRExpression expr, PrintContext ctx)
     {
-        string text = RenderExpression(expr, ctx);
-        return ConditionWidth(expr, ctx) > 1 ? $"({text}).x" : text;
+        string text = RenderPredicate(expr, ctx);
+        return ExpressionWidth(expr, ctx) > 1 ? $"({text}).x" : text;
     }
 
     private static int ConditionWidth(IRExpression expr, PrintContext ctx) => expr switch
@@ -1148,6 +1299,7 @@ public static partial class HlslPrettyPrinter
         {
             HlslAssignmentStatement a => new[] { a.Destination },
             HlslMultiAssignmentStatement ma => ma.Destinations.Where(d => d is not null).Cast<IRRegister>(),
+            HlslRawStatement { Source: IRStatement.IRAtomicOp { ResultDestination: { RegisterType: RegisterType.Temp } d } } => new[] { d },
             _ => Array.Empty<IRRegister>(),
         };
 
@@ -1190,10 +1342,7 @@ public static partial class HlslPrettyPrinter
 
         if (active.Count == 1 || sameVersion)
         {
-            string letters = string.Concat(active.Select(c => ComponentLetters[c]));
-            string bare = BaseIdentifier(dest, ctx);
-            int? version = dest.SsaVersion[active[0]];
-            string name = version is { } v ? $"{bare}_{letters}_{v}" : $"{bare}_{letters}";
+            string name = LocalIdentifier(dest, active, ctx);
             result.Add((name, active.Count));
         }
         else
@@ -1212,6 +1361,8 @@ public static partial class HlslPrettyPrinter
     private static string RenderExpression(IRExpression expr, PrintContext ctx) => expr switch
     {
         IRExpression.IntrinsicExpression i => RenderIntrinsic(i, ctx),
+        IRExpression.FusedMultiplyAddExpression { FloatOperands: true } f =>
+            $"mad({RenderNumericBitView(f.A, IRValueType.Float, ctx)}, {RenderNumericBitView(f.B, IRValueType.Float, ctx)}, {RenderNumericBitView(f.C, IRValueType.Float, ctx)})",
         IRExpression.FusedMultiplyAddExpression f => $"mad({RenderExpression(f.A, ctx)}, {RenderExpression(f.B, ctx)}, {RenderExpression(f.C, ctx)})",
         IRExpression.MatrixVectorMultiplyExpression mv => RenderMatrixMultiply(mv, ctx),
         IRExpression.TextureOperationExpression tex => RenderTextureOp(tex, ctx),
@@ -1221,15 +1372,18 @@ public static partial class HlslPrettyPrinter
         IRExpression.BinaryExpression b when b.Operation is IRExpression.BinaryOperation.Modulo
             or IRExpression.BinaryOperation.UnsignedDivide =>
             $"({IntBits(b.Left, ctx)} {BinaryOpText(b.Operation)} {IntBits(b.Right, ctx)})",
+        IRExpression.BinaryExpression { FloatOperands: true } b =>
+            $"({RenderNumericBitView(b.Left, IRValueType.Float, ctx)} {BinaryOpText(b.Operation)} {RenderNumericBitView(b.Right, IRValueType.Float, ctx)})",
         IRExpression.BinaryExpression b => $"({RenderExpression(b.Left, ctx)} {BinaryOpText(b.Operation)} {RenderExpression(b.Right, ctx)})",
         IRExpression.UnaryExpression u => RenderUnary(u, ctx),
-        IRExpression.ConditionalExpression c => $"({RenderExpression(c.Condition, ctx)} ? {RenderExpression(c.TrueExpression, ctx)} : {RenderExpression(c.FalseExpression, ctx)})",
-        IRExpression.DotProductExpression d => $"dot({RenderExpression(d.Left, ctx)}, {RenderExpression(d.Right, ctx)})",
+        IRExpression.ConditionalExpression c => $"({RenderPredicate(c.Condition, ctx)} ? {RenderExpression(c.TrueExpression, ctx)} : {RenderExpression(c.FalseExpression, ctx)})",
+        IRExpression.DotProductExpression d => RenderDotProduct(d, ctx),
         IRExpression.SwizzleExpression s => RenderSwizzle(s, ctx),
         IRExpression.RegisterExpression r => RenderRegisterRead(r.Register, ctx),
         // HLSL has no bfi/bfe builtins; expand the bitfield forms inline.
         // shortcut: bfe's sign-extend shift is UB for width 0 or 32, which
         // DXBC does not emit; guard if a shader ever hits it.
+        IRExpression.BitFieldInsertExpression bfi when IsScalarRecoveryBfi(bfi, ctx) => RenderScalarRecoveryBfi(bfi, ctx),
         IRExpression.BitFieldInsertExpression bfi =>
             $"((((uint)({RenderExpression(bfi.Base, ctx)}) & ~({MaskOf(bfi.Width, ctx)} << ({RenderExpression(bfi.Offset, ctx)})))"
             + $" | (((uint)({RenderExpression(bfi.Insert, ctx)}) & {MaskOf(bfi.Width, ctx)}) << ({RenderExpression(bfi.Offset, ctx)}))))",
@@ -1237,9 +1391,28 @@ public static partial class HlslPrettyPrinter
             $"(((uint)({RenderExpression(bfe.Value, ctx)}) >> ({RenderExpression(bfe.Offset, ctx)})) & {MaskOf(bfe.Width, ctx)})",
         IRExpression.BitFieldExtractExpression bfe =>
             $"((int)((((uint)({RenderExpression(bfe.Value, ctx)}) >> ({RenderExpression(bfe.Offset, ctx)})) & {MaskOf(bfe.Width, ctx)}) << (32 - ({RenderExpression(bfe.Width, ctx)}))) >> (32 - ({RenderExpression(bfe.Width, ctx)})))",
-        IRExpression.ConstantExpression => expr.ToString()!,
+        IRExpression.ConstantExpression c => HlslLiteralFormatter.Render(c),
         _ => expr.ToString()!, // no dedicated renderer yet — fall back to IR debug text rather than crash
     };
+
+    private static string RenderDotProduct(IRExpression.DotProductExpression dot, PrintContext ctx)
+    {
+        if (dot.Components is < 2 or > 4)
+            throw new InvalidDataException($"Unsupported dot arity {dot.Components}");
+        string Operand(IRExpression expression)
+        {
+            string value = RenderNumericBitView(expression, IRValueType.Float, ctx);
+            int width = ExpressionWidth(expression, ctx);
+            if (width == dot.Components) return value;
+            // HLSL explicit vector cast broadcasts scalars and trims wider
+            // vectors in lane order. Never deduplicate a selected lane.
+            if (width == 1) return $"((float{dot.Components})({value}))";
+            if (width < dot.Components)
+                throw new InvalidDataException($"Dot operand width {width} is smaller than {dot.Components}");
+            return $"({value}).{ComponentLetters[..dot.Components]}";
+        }
+        return $"dot({Operand(dot.Left)}, {Operand(dot.Right)})";
+    }
 
     // Bitfield width mask: (1 << width) - 1, with the 32-bit full mask
     // special-cased because shifting a 32-bit value by 32 is undefined.
@@ -1266,9 +1439,9 @@ public static partial class HlslPrettyPrinter
     // A `.xxxx` broadcast, not a `float4(x)` constructor, so a scalar bool
     // (a comparison result) stays a bool4 and never hits the single-
     // initializer constructor that HLSL rejects.
-    private static string RenderSwizzle(IRExpression.SwizzleExpression s, PrintContext ctx)
+    private static string RenderSwizzle(IRExpression.SwizzleExpression s, PrintContext ctx, IRValueType? view = null)
     {
-        string inner = RenderExpression(s.Value, ctx);
+        string inner = view is { } target ? RenderNumericBitView(s.Value, target, ctx) : RenderExpression(s.Value, ctx);
         if (ExpressionWidth(s.Value, ctx) <= 1)
             return s.Components.Count <= 1
                 ? $"({inner})"
@@ -1307,7 +1480,7 @@ public static partial class HlslPrettyPrinter
         IRExpression.UnaryExpression.UnaryOperation.Negate => $"-{RenderExpression(u.Operand, ctx)}",
         IRExpression.UnaryExpression.UnaryOperation.LogicalNot => $"!{RenderExpression(u.Operand, ctx)}",
         // DXBC bit ops reinterpret the register bits; HLSL rejects ~ on float.
-        IRExpression.UnaryExpression.UnaryOperation.BitwiseNot => $"~asuint({RenderExpression(u.Operand, ctx)})",
+        IRExpression.UnaryExpression.UnaryOperation.BitwiseNot => $"(~{RenderNumericBitView(u.Operand, IRValueType.UInt, ctx)})",
         IRExpression.UnaryExpression.UnaryOperation.Absolute => $"abs({RenderExpression(u.Operand, ctx)})",
         _ => RenderExpression(u.Operand, ctx),
     };
@@ -1338,20 +1511,20 @@ public static partial class HlslPrettyPrinter
             or IRExpression.BinaryOperation.LessThan
             or IRExpression.BinaryOperation.LessEqual,
         IRExpression.UnaryExpression u => u.Operation == IRExpression.UnaryExpression.UnaryOperation.LogicalNot,
+        IRExpression.IntrinsicExpression i => i.Intrinsic is IRExpression.IRIntrinsic.TestWordZero or IRExpression.IRIntrinsic.TestWordNonZero,
         IRExpression.SwizzleExpression s => IsComparisonish(s.Value),
         _ => false,
     };
 
     private static string RenderBitwise(IRExpression.BinaryExpression b, PrintContext ctx)
     {
-        string Op(IRExpression side)
-        {
-            string s = RenderExpression(side, ctx);
-            // A literal is already an integer; asint has no int overload.
-            if (side is IRExpression.ConstantExpression) return s;
-            return IsComparisonish(side) ? $"(float)({s})" : s;
-        }
-        return $"asfloat(asint({Op(b.Left)}) {BinaryOpText(b.Operation)} asint({Op(b.Right)}))";
+        bool signed = b.Operation == IRExpression.BinaryOperation.SignedRightShift;
+        string left = RenderNumericBitView(b.Left, signed ? IRValueType.Int : IRValueType.UInt, ctx);
+        string right = RenderNumericBitView(b.Right, IRValueType.UInt, ctx);
+        if (b.Operation is IRExpression.BinaryOperation.LeftShift or IRExpression.BinaryOperation.SignedRightShift
+            or IRExpression.BinaryOperation.UnsignedRightShift)
+            right = $"({right} & 31u)";
+        return $"({left} {BinaryOpText(b.Operation)} {right})";
     }
 
     // Reinterprets an operand as the uint bits the integer opcode sees.
@@ -1361,6 +1534,15 @@ public static partial class HlslPrettyPrinter
     // spellings if a shader hits the same X8000.
     private static string IntBits(IRExpression expr, PrintContext ctx)
     {
+        // A DXBC immediate is already a raw word; avoid routing it through
+        // an HLSL decimal float before an unsigned integer operation.
+        if (expr is IRExpression.ConstantExpression c &&
+            c.Kind != IRExpression.ConstantExpression.ConstantKind.Double && c.RawValues.Length > 0)
+            return HlslLiteralFormatter.RenderUIntBits(c);
+        if (HasRawWordSyntax(expr) || IsCbufferWordRead(expr, ctx)) return RenderNumericBitView(expr, IRValueType.UInt, ctx);
+        if (IntegerExpressionType(expr, ctx, rendered: true) == IRValueType.UInt)
+            return RenderExpression(expr, ctx);
+        if (IsComparisonish(expr)) return RenderNumericBitView(expr, IRValueType.UInt, ctx);
         bool abs = expr is IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.Max } max
             && max.Arguments.Count == 2
             && (IsNegationOf(max.Arguments[0], max.Arguments[1], ctx)
@@ -1408,10 +1590,68 @@ public static partial class HlslPrettyPrinter
     // DXBC/HLSL-specific spelling deliberately lives here, not in the IR
     // (see the IRIntrinsic enum's own doc comment) — this is the mapping
     // it was asking for.
+    private static string RenderNumericBitView(IRExpression value, IRValueType target, PrintContext ctx)
+    {
+        if (value is IRExpression.RegisterExpression { Register.RegisterType: RegisterType.ImmediateConstantBuffer } icb)
+            return ApplyRegisterModifier(icb.Register.Modifier, RenderImmediateConstantRead(icb.Register, target, ctx));
+        // Carry the requested domain through raw-word selection and swizzles.
+        // Casting the finished float vector is too late: subnormal bit
+        // patterns may already have been folded away by the HLSL compiler.
+        if (target is IRValueType.Int or IRValueType.UInt)
+        {
+            if (value is IRExpression.RegisterExpression r && TypedCbuffer(r.Register, ctx) is { } cb
+                && ResolveCbufferRead(cb, r.Register, renames: ctx.CbufferVarRenames, view: target,
+                    relativeIndex: (cb.VerifiedDynamicStructureSlots > 0 || r.Register.ProvenRelativeCbufferIndices is not null || r.Register.ProvenRelativeCbufferAlignment != 0) && r.Register.RelativeIndices[1] is { } relative
+                        ? RenderNumericBitView(relative, IRValueType.UInt, ctx) : null) is { } typed)
+                return typed;
+            if (value is IRExpression.SwizzleExpression sw && (HasRawWordSyntax(sw.Value) || IsCbufferWordRead(sw.Value, ctx)))
+                return RenderSwizzle(sw, ctx, target);
+            if (value is IRExpression.IntrinsicExpression { Intrinsic: IRExpression.IRIntrinsic.SelectWord } select)
+                return RenderSelectWord(select, ctx, target);
+        }
+        // Immediates are 32-bit words. Retype directly, with no numerical cast.
+        if (value is IRExpression.ConstantExpression c &&
+            c.Kind != IRExpression.ConstantExpression.ConstantKind.Double && c.RawValues.Length != 0)
+        {
+            var kind = target switch
+            {
+                IRValueType.Int => IRExpression.ConstantExpression.ConstantKind.Int,
+                IRValueType.UInt => IRExpression.ConstantExpression.ConstantKind.UInt,
+                _ => IRExpression.ConstantExpression.ConstantKind.Float
+            };
+            return HlslLiteralFormatter.Render(new IRExpression.ConstantExpression { Kind = kind, RawValues = c.RawValues });
+        }
+        string text = RenderExpression(value, ctx);
+        // Legacy/synthesized predicate expressions still need conversion to
+        // a raw mask when consumed as a register word. WordMask intrinsics
+        // already produce uint masks and do not enter this path.
+        if (IsComparisonish(value))
+        {
+            string mask = $"(-({TypeName(IRValueType.Int, ExpressionWidth(value, ctx))})({text}))";
+            return target switch
+            {
+                IRValueType.Int => mask,
+                IRValueType.UInt => $"asuint({mask})",
+                _ => $"asfloat({mask})"
+            };
+        }
+        var actual = IntegerExpressionType(value, ctx, rendered: true);
+        if (actual == target || (target == IRValueType.Float && actual == IRValueType.Unknown)) return text;
+        // Unknown values use the printer's legacy float-backed representation.
+        // Source modifiers built by BuildWordOperand have their own numeric domain.
+        return target switch
+        {
+            IRValueType.Int => $"asint({text})",
+            IRValueType.UInt => $"asuint({text})",
+            _ => $"asfloat({text})"
+        };
+    }
+
     private static string RenderIntrinsic(IRExpression.IntrinsicExpression expr, PrintContext ctx)
     {
         string Arg(int n) => RenderExpression(expr.Arguments[n], ctx);
-        string AllArgs() => string.Join(", ", expr.Arguments.Select(a => RenderExpression(a, ctx)));
+        string AllArgs() => string.Join(", ", expr.Arguments.Select(a => expr.FloatOperands
+            ? RenderNumericBitView(a, IRValueType.Float, ctx) : RenderExpression(a, ctx)));
 
         // Casts use C-style cast syntax, not a function call. DXBC converts
         // per component, so a vector argument needs a vector cast type:
@@ -1422,8 +1662,46 @@ public static partial class HlslPrettyPrinter
             return width > 1 ? $"({type}{width})({Arg(0)})" : $"({type})({Arg(0)})";
         }
 
+        // The signedness comes from the original opcode, never from a
+        // guess based on a tiny float literal or the name of a register.
+        string Signed(int n) => RenderNumericBitView(expr.Arguments[n], IRValueType.Int, ctx);
+        string Unsigned(int n) => RenderNumericBitView(expr.Arguments[n], IRValueType.UInt, ctx);
+        string Convert(string type, string argument)
+        {
+            int width = ExpressionWidth(expr.Arguments[0], ctx);
+            return width > 1 ? $"({type}{width})({argument})" : $"({type})({argument})";
+        }
+        if (IsWordMask(expr.Intrinsic)) return RenderWordMask(expr, ctx);
+        if (expr.Intrinsic is IRExpression.IRIntrinsic.TestWordZero or IRExpression.IRIntrinsic.TestWordNonZero)
+            return RenderWordTest(expr, ctx);
+        if (expr.Intrinsic == IRExpression.IRIntrinsic.SelectWord) return RenderSelectWord(expr, ctx);
         switch (expr.Intrinsic)
         {
+            case IRExpression.IRIntrinsic.IAddBits: return $"({Signed(0)} + {Signed(1)})";
+            case IRExpression.IRIntrinsic.ISubBits: return $"({Signed(0)} - {Signed(1)})";
+            case IRExpression.IRIntrinsic.IMulBits: return $"({Signed(0)} * {Signed(1)})";
+            case IRExpression.IRIntrinsic.UMulBits: return $"({Unsigned(0)} * {Unsigned(1)})";
+            case IRExpression.IRIntrinsic.IMadBits: return $"(({Signed(0)} * {Signed(1)}) + {Signed(2)})";
+            case IRExpression.IRIntrinsic.UMadBits: return $"(({Unsigned(0)} * {Unsigned(1)}) + {Unsigned(2)})";
+            case IRExpression.IRIntrinsic.IMinBits: return $"min({Signed(0)}, {Signed(1)})";
+            case IRExpression.IRIntrinsic.IMaxBits: return $"max({Signed(0)}, {Signed(1)})";
+            case IRExpression.IRIntrinsic.UMinBits: return $"min({Unsigned(0)}, {Unsigned(1)})";
+            case IRExpression.IRIntrinsic.UMaxBits: return $"max({Unsigned(0)}, {Unsigned(1)})";
+            case IRExpression.IRIntrinsic.INegBits: return $"(-{Signed(0)})";
+            case IRExpression.IRIntrinsic.UNegBits: return $"(0u - {Unsigned(0)})";
+            case IRExpression.IRIntrinsic.FloatNegBits:
+                return $"(-{RenderNumericBitView(expr.Arguments[0], IRValueType.Float, ctx)})";
+            case IRExpression.IRIntrinsic.FloatAbsBits:
+                return $"abs({RenderNumericBitView(expr.Arguments[0], IRValueType.Float, ctx)})";
+            case IRExpression.IRIntrinsic.SignedToFloat: return Convert("float", Signed(0));
+            case IRExpression.IRIntrinsic.UnsignedToFloat: return Convert("float", Unsigned(0));
+            case IRExpression.IRIntrinsic.FloatToSigned:
+                return Convert("int", RenderNumericBitView(expr.Arguments[0], IRValueType.Float, ctx));
+            case IRExpression.IRIntrinsic.FloatToUnsigned:
+                return Convert("uint", RenderNumericBitView(expr.Arguments[0], IRValueType.Float, ctx));
+            case IRExpression.IRIntrinsic.AsInt: return Signed(0);
+            case IRExpression.IRIntrinsic.AsUInt: return Unsigned(0);
+            case IRExpression.IRIntrinsic.AsFloat: return RenderNumericBitView(expr.Arguments[0], IRValueType.Float, ctx);
             case IRExpression.IRIntrinsic.CastFloat: return Cast("float");
             case IRExpression.IRIntrinsic.CastInt: return Cast("int");
             case IRExpression.IRIntrinsic.CastUInt: return Cast("uint");
@@ -1580,6 +1858,8 @@ public static partial class HlslPrettyPrinter
     // needed fixing up from the debug ToString().
     private static string RenderTextureOp(IRExpression.TextureOperationExpression tex, PrintContext ctx)
     {
+        if (tex.Operation == IRExpression.TextureOperation.LoadStructured)
+            return RenderStructuredLoad(tex, ctx);
         string resource = RenderRegisterRead(tex.Resource, ctx);
         string? sampler = tex.Sampler is null ? null : RenderRegisterRead(tex.Sampler, ctx);
         string? coord = tex.Coordinates is null ? null : RenderExpression(tex.Coordinates, ctx);

@@ -57,11 +57,13 @@ Shader "Corpus/01 Properties"
             ZWrite On
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma vertex vert
+            #pragma fragment frag
             cbuffer _GlobalsCB_b0
             {
                 float4 _BaseMap_ST : packoffset(c2);
                 float _Float : packoffset(c3.x);
-                float _Int : packoffset(c3.y);
+                int _Int : packoffset(c3.y);
                 float4 _Color : packoffset(c4);
                 float4 _Vector : packoffset(c5);
                 float4 _HdrColor : packoffset(c6);
@@ -78,20 +80,20 @@ Shader "Corpus/01 Properties"
             {
                 float4x4 unity_MatrixVP : packoffset(c17);
             };
-            SamplerState sampler_NoScaleTex;
-            SamplerState sampler_NormalMap;
             SamplerState sampler_BaseMap;
+            SamplerState sampler_NoScaleTex;
             SamplerState sampler_Tex2D;
             SamplerState sampler_Tex3D;
             SamplerState sampler_TexCube;
             SamplerState sampler_Tex2DArray;
-            Texture2D _NoScaleTex;
-            Texture2D _NormalMap;
+            SamplerState sampler_TexCubeArray;
             Texture2D _BaseMap;
-            Texture3D _Tex2D;
-            TextureCube _Tex3D;
-            Texture2DArray _TexCube;
-            TextureCubeArray _Tex2DArray;
+            Texture2D _NoScaleTex;
+            Texture2D _Tex2D;
+            Texture3D _Tex3D;
+            TextureCube _TexCube;
+            Texture2DArray _Tex2DArray;
+            TextureCubeArray _TexCubeArray;
             struct program1Input
             {
                 float4 position0 : POSITION0;
@@ -114,7 +116,6 @@ Shader "Corpus/01 Properties"
             {
                 float4 sv_Target0 : SV_Target;
             };
-            #pragma vertex vert
             program1Output vert(program1Input i)
             {
                 program1Output o = (program1Output)0;
@@ -123,41 +124,42 @@ Shader "Corpus/01 Properties"
                 float4 worldPos_xyzw_4 = UnityObjectToWorldPos(i.position0.xyz);
                 o.sv_Position0.xyzw = UnityObjectToClipPos(worldPos_xyzw_4);
                 o.texcoord0.xy = (mad(i.texcoord0.xyxx, _BaseMap_ST.xyxx, _BaseMap_ST.zwzz)).xy;
-                float worldNormal_x_5 = dot(i.normal0.xyzx, unity_WorldToObject[0].xyzx);
-                float worldNormal_y_5 = dot(i.normal0.xyzx, unity_WorldToObject[1].xyzx);
-                float worldNormal_z_5 = dot(i.normal0.xyzx, unity_WorldToObject[2].xyzx);
-                float r0_w_5 = dot(float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5), float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5));
+                float worldNormal_x_5 = dot(i.normal0.xyz, unity_WorldToObject[0].xyz);
+                float worldNormal_y_5 = dot(i.normal0.xyz, unity_WorldToObject[1].xyz);
+                float worldNormal_z_5 = dot(i.normal0.xyz, unity_WorldToObject[2].xyz);
+                float r0_w_5 = dot((float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5)).xyz, (float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5)).xyz);
                 float r0_w_6 = rsqrt(r0_w_5);
                 o.texcoord1.xyz = ((r0_w_6.xxxx * float4(worldNormal_x_5, worldNormal_y_5, worldNormal_z_5, worldNormal_x_5))).xyz;
                 return o;
             }
-            #pragma fragment frag
             program3Output frag(program3Input i)
             {
                 program3Output o = (program3Output)0;
-                float3 r0_xyz_1 = ((-i.texcoord1.xyzx + unity_WorldToObject[0].xyzx)).xyz;
-                float r0_w_1 = dot(r0_xyz_1.xyzx, r0_xyz_1.xyzx);
+                float3 r0_xyz_1 = (((-i.texcoord1.xyzx) + unity_WorldToObject[0].xyzx)).xyz;
+                float r0_w_1 = dot(r0_xyz_1.xyz, r0_xyz_1.xyz);
                 float r0_w_2 = rsqrt(r0_w_1);
-                float3 unitWorldNormal_xyz_1 = normalize(i.texcoord1);
-                float r0_x_4 = (saturate(dot(unitWorldNormal_xyz_1.xyzx, ((r0_w_2.xxxx * r0_xyz_1.xyzx)).xyzx)) + 1);
-                float4 r1_xyzw_2 = _NoScaleTex.Sample(sampler_NoScaleTex, (i.texcoord0.xyxx).xy);
-                float4 r2_xyzw_1 = _NormalMap.Sample(sampler_NormalMap, (i.texcoord0.xyxx).xy);
+                float r0_w_3 = dot(i.texcoord1.xyz, i.texcoord1.xyz);
+                float r0_w_4 = rsqrt(r0_w_3);
+                float3 unitWorldNormal_xyz_1 = ((r0_w_4.xxxx * i.texcoord1.xyzx)).xyz;
+                float r0_x_4 = ((-saturate(dot(unitWorldNormal_xyz_1.xyz, (((r0_w_2.xxxx * r0_xyz_1.xyzx)).xyzx).xyz))) + 1);
+                float4 r1_xyzw_2 = _BaseMap.Sample(sampler_BaseMap, (i.texcoord0.xyxx).xy);
+                float4 r2_xyzw_1 = _NoScaleTex.Sample(sampler_NoScaleTex, (i.texcoord0.xyxx).xy);
                 float4 r1_xyzw_3 = (r1_xyzw_2 * r2_xyzw_1);
-                float4 r2_xyzw_2 = _BaseMap.Sample(sampler_BaseMap, (i.texcoord0.xyxx).xy);
+                float4 r2_xyzw_2 = _Tex2D.Sample(sampler_Tex2D, (i.texcoord0.xyxx).xy);
                 float4 r1_xyzw_4 = (r1_xyzw_3 * r2_xyzw_2);
                 float2 TEXCOORD0_xy_3 = (i.texcoord0.xyxx).xy;
                 float r2_z_3 = 0.5;
-                float4 r2_xyzw_4 = _Tex2D.Sample(sampler_Tex2D, (float4(TEXCOORD0_xy_3.x, TEXCOORD0_xy_3.y, r2_z_3, TEXCOORD0_xy_3.x)).xyz);
+                float4 r2_xyzw_4 = _Tex3D.Sample(sampler_Tex3D, (float4(TEXCOORD0_xy_3.x, TEXCOORD0_xy_3.y, r2_z_3, TEXCOORD0_xy_3.x)).xyz);
                 float4 r1_xyzw_5 = (r1_xyzw_4 * r2_xyzw_4);
-                float4 r2_xyzw_5 = _Tex3D.Sample(sampler_Tex3D, i.texcoord1.xyz);
+                float4 r2_xyzw_5 = _TexCube.Sample(sampler_TexCube, i.texcoord1.xyz);
                 float4 r1_xyzw_6 = (r1_xyzw_5 * r2_xyzw_5);
                 float2 TEXCOORD0_xy_6 = (i.texcoord0.xyxx).xy;
                 float r2_z_6 = 0;
-                float4 r2_xyzw_7 = _TexCube.Sample(sampler_TexCube, (float4(TEXCOORD0_xy_6.x, TEXCOORD0_xy_6.y, r2_z_6, TEXCOORD0_xy_6.x)).xyz);
+                float4 r2_xyzw_7 = _Tex2DArray.Sample(sampler_Tex2DArray, (float4(TEXCOORD0_xy_6.x, TEXCOORD0_xy_6.y, r2_z_6, TEXCOORD0_xy_6.x)).xyz);
                 float4 r1_xyzw_7 = (r1_xyzw_6 * r2_xyzw_7);
                 float3 TEXCOORD1_xyz_8 = i.texcoord1.xyz;
                 float r2_w_6 = 0;
-                float4 r2_xyzw_9 = _Tex2DArray.Sample(sampler_Tex2DArray, (float4(TEXCOORD1_xyz_8.x, TEXCOORD1_xyz_8.y, TEXCOORD1_xyz_8.z, r2_w_6)).xyzw);
+                float4 r2_xyzw_9 = _TexCubeArray.Sample(sampler_TexCubeArray, (float4(TEXCOORD1_xyz_8.x, TEXCOORD1_xyz_8.y, TEXCOORD1_xyz_8.z, r2_w_6)).xyzw);
                 float4 r1_xyzw_8 = (r1_xyzw_7 * r2_xyzw_9);
                 float4 r2_xyzw_10 = (_Color + _BaseColor);
                 float4 r2_xyzw_11 = (r2_xyzw_10 + _HdrColor);

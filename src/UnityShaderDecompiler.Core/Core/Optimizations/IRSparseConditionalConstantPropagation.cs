@@ -140,7 +140,7 @@ public static class IRSparseConditionalConstantPropagation
                     Lattice l = Eval(be.Left), r = Eval(be.Right);
                     if (l.Kind == Kind.Bottom || r.Kind == Kind.Bottom) return Lattice.Bottom;
                     if (l.Kind == Kind.Top || r.Kind == Kind.Top) return Lattice.Top;
-                    return IRConstantMath.TryFoldBinary(be.Operation, l.Value!, r.Value!, out var f)
+                    return IRConstantMath.TryFoldBinary(be.Operation, IRConstantMath.InBinaryDomain(be, l.Value!), IRConstantMath.InBinaryDomain(be, r.Value!), out var f)
                         ? Lattice.Const(f!) : Lattice.Bottom;
                 }
 

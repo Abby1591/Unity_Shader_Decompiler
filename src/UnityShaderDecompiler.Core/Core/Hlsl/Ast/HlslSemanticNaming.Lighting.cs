@@ -731,7 +731,8 @@ public static partial class HlslSemanticNaming
         if (reg.RegisterType != RegisterType.ConstantBuffer) return null;
         if (reg.SymbolicName is not null) return reg.SymbolicName;
         if (!cbuffers.TryGetValue((int)reg.Indices[0], out CbufferMetadata? cb)) return null;
-        return HlslPrettyPrinter.ResolveCbufferRead(cb, reg);
+        // Composite vector expressions are not identifiers for semantic naming.
+        return HlslPrettyPrinter.ResolveCbufferRead(cb, reg, allowComposite: false);
     }
 
     private static bool ReferencesAny(IRExpression expr, Func<IRRegister, bool> pred)

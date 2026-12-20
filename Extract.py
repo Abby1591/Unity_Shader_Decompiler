@@ -14,11 +14,13 @@ Usage:
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 from libs.blob import ShaderBlob
 from libs.metadata import ShaderMetadata
+from libs.parameter_blob import attach_parameter_metadata
 from libs.dummy import copy_dummy_shader
 
 
@@ -61,7 +63,11 @@ def main():
     # 0.2 — metadata
     meta = ShaderMetadata(str(json_path))
     meta_path = out_dir / "metadata.json"
-    meta.save(str(meta_path))
+    metadata = meta.build()
+    parsed, skipped, refs = attach_parameter_metadata(meta.data, metadata, blob)
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(metadata, f, indent=2)
+    print(f"Parameter metadata: {parsed} parsed, {skipped} unsupported, {refs} program references")
     print(f"Saved {meta_path}")
 
     # 0.3 — dummy shader (best effort, not required)

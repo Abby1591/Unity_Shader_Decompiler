@@ -17,6 +17,8 @@ Shader "Corpus/20 Instancing"
             ZWrite On
             HLSLPROGRAM
             #pragma target 3.5
+            #pragma vertex vert
+            #pragma fragment frag
             cbuffer _GlobalsCB_b0
             {
                 float4 _Color : packoffset(c0);
@@ -60,7 +62,6 @@ Shader "Corpus/20 Instancing"
             {
                 float4 sv_Target0 : SV_Target;
             };
-            #pragma vertex vert
             program1Output vert(program1Input i)
             {
                 program1Output o = (program1Output)0;
@@ -72,17 +73,16 @@ Shader "Corpus/20 Instancing"
                 float3 worldNormal_xyz_5 = ((i.normal0.yyyy * unity_ObjectToWorld[1].xyzx)).xyz;
                 float3 worldNormal_xyz_6 = (mad(unity_ObjectToWorld[0].xyzx, i.normal0.xxxx, worldNormal_xyz_5.xyzx)).xyz;
                 float3 worldNormal_xyz_7 = (mad(unity_ObjectToWorld[2].xyzx, i.normal0.zzzz, worldNormal_xyz_6.xyzx)).xyz;
-                float r0_w_5 = dot(worldNormal_xyz_7.xyzx, worldNormal_xyz_7.xyzx);
+                float r0_w_5 = dot(worldNormal_xyz_7.xyz, worldNormal_xyz_7.xyz);
                 float r0_w_6 = rsqrt(r0_w_5);
                 o.texcoord1.xyz = ((r0_w_6.xxxx * worldNormal_xyz_7.xyzx)).xyz;
                 o.texcoord2.xyzw = _Color;
                 return o;
             }
-            #pragma fragment frag
             program3Output frag(program3Input i)
             {
                 program3Output o = (program3Output)0;
-                float unitWorldNormal_x_3 = (rsqrt(dot(i.texcoord1.xyzx, i.texcoord1.xyzx)) * i.texcoord1.y);
+                float unitWorldNormal_x_3 = (rsqrt(dot(i.texcoord1.xyz, i.texcoord1.xyz)) * i.texcoord1.y);
                 float4 r1_xyzw_1 = _MainTex.Sample(sampler_MainTex, (i.texcoord0.xyxx).xy);
                 float4 r1_xyzw_3 = ((r1_xyzw_1 * _Color) * i.texcoord2.xyzw);
                 o.sv_Target0.xyz = (((saturate(mad(unitWorldNormal_x_3, 0.5, 0.5))).xxxx * r1_xyzw_3.xyzx)).xyz;

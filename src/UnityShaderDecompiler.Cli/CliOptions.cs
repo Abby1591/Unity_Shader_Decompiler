@@ -1,3 +1,4 @@
+// Modified for Project Frankenstein: recovery patch 01.
 using System.CommandLine;
 
 namespace UnityShaderDecompiler.Cli;
@@ -19,6 +20,28 @@ public static class CliOptions
     public static Option<bool> FailOnError { get; } = new("--fail-on-error")
     {
         Description = "Stop as soon as a subprogram encounters a decompilation error"
+    };
+
+    public static Option<bool> CompactLog { get; } = new("--compact-log")
+    {
+        Description = "Omit full IR and instruction dumps; keep progress, warnings and errors"
+    };
+
+    public static Option<string?> ExactVariantPlan { get; } = new("--exact-variant-plan")
+    {
+        Description = "Experimental offline plan: 03C exact (v1), 03F8 projected pairs (v2)",
+        Arity = ArgumentArity.ExactlyOne
+    };
+
+    public static Option<int?> ExactVariantProbe { get; } = new("--exact-variant-probe")
+    {
+        Description = "Emit one exact pair per pass at this zero-based ordinal instead of guarded text",
+        Arity = ArgumentArity.ExactlyOne
+    };
+
+    public static Option<bool> ExactVariantFullScan { get; } = new("--exact-variant-full-scan")
+    {
+        Description = "Run IR/AST for every program even with an exact plan (legacy diagnostic baseline)"
     };
 
     public static Option<bool> DumpStages { get; } = new("--dump-stages")

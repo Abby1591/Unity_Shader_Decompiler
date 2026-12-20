@@ -1,6 +1,7 @@
 using UnityShaderDecompiler.Core.DXBC;
 using UnityShaderDecompiler.Core.DXBC.Chunks;
 using UnityShaderDecompiler.Core.DXBC.IR;
+using UnityShaderDecompiler.Core.DXBC.Instructions;
 
 namespace UnityShaderDecompiler.Core.Optimizations;
 
@@ -96,6 +97,13 @@ public static class IRMetadataBinding
                     uavDecl.SymbolicName = uavName;
                 break;
 
+            case IRDeclaration.IRUAVRawDeclaration raw:
+                if (uavNames.TryGetValue(raw.Slot, out string? rawName)) raw.SymbolicName = rawName;
+                break;
+            case IRDeclaration.IRUAVStructuredDeclaration structured:
+                if (uavNames.TryGetValue(structured.Slot, out string? structuredName)) structured.SymbolicName = structuredName;
+                break;
+
             case IRDeclaration.IRInputDeclaration inDecl:
                 if (inputsByRegister.TryGetValue(inDecl.Register, out SignatureElement? inElem))
                     inDecl.SymbolicName = SemanticName(inElem);
@@ -133,6 +141,7 @@ public static class IRMetadataBinding
                     reg.SymbolicName = sampName;
                 break;
 
+            case RegisterType.UnorderedAccessView:
             case RegisterType.Uav:
                 if (uavNames.TryGetValue(reg.Index, out string? uavName))
                     reg.SymbolicName = uavName;

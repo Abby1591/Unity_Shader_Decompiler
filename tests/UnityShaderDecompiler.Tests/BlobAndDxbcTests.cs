@@ -210,21 +210,76 @@ public class BlobAndDxbcTests
 
     // ── SFI0 / PCON / compute blob ────────────────────────────────────
 
-    [Fact]
-    public void Sfi0Chunk_ExposesTempAndThreadCounts()
+    [Theory]
+    [InlineData(0UL)]
+    [InlineData(0x2000UL)]
+    [InlineData(0x8000000000002000UL)]
+    [InlineData(ulong.MaxValue)]
+    public void Sfi0Chunk_ExposesFeatureFlags(ulong flags)
     {
-        var dxbc = SpecBlobs.DxbcWithChunk(
-            "SFI0", SpecBlobs.Sfi0ChunkBytes(cTemps: 12, tgx: 8, tgy: 4, tgz: 1));
+        var payload = SpecBlobs.Sfi0ChunkBytes(flags);
+        var dxbc = SpecBlobs.DxbcWithChunk("SFI0", payload);
         var file = new DxbcFile();
         file.Load(dxbc);
 
         Assert.NotNull(file.ShaderInfo);
-        var s = file.ShaderInfo!;
-        Assert.Equal(12u, s.CTemps);
-        Assert.Equal(8u, s.CNumThreadsX);
-        Assert.Equal(4u, s.CNumThreadsY);
-        Assert.Equal(1u, s.CNumThreadsZ);
+        Assert.Equal(flags, file.ShaderInfo!.FeatureFlags);
+        Assert.Equal((flags & 0x2000UL) != 0,
+            file.ShaderInfo.RequiresViewportAndRtArrayIndexFromAnyShader);
+        Assert.Equal(payload, Assert.Single(file.Chunks).Data);
         Assert.Empty(file.UnknownChunks);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]
+    [InlineData(7)]
+    [InlineData(9)]
+    [InlineData(140)]
+    public void Sfi0Chunk_InvalidPayloadSize_IsRejected(int size)
+    {
+        var dxbc = SpecBlobs.DxbcWithChunk("SFI0", new byte[size]);
+        Assert.Throws<InvalidDataException>(() => new DxbcFile().Load(dxbc));
+    }
+
+    [Fact]
+    public void Sfi0Chunk_TruncatedPayload_IsRejected()
+    {
+        var dxbc = SpecBlobs.DxbcWithChunk("SFI0", SpecBlobs.Sfi0ChunkBytes(0x2000UL));
+        Array.Resize(ref dxbc, dxbc.Length - 1);
+        Assert.Throws<InvalidDataException>(() => new DxbcFile().Load(dxbc));
+    }
+
+    [Fact]
+    public void Sfi0Chunk_HeatStandardRegression_ParsesFollowingShaderChunk()
+    {
+        // Same feature flag as the 1368 affected Heat/Standard programs.
+        // Synthetic DXBC with SFI0 followed by a minimal vs_5_0 ret program.
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write("DXBC"u8);
+        w.Write(new byte[16]);
+        w.Write(1u);
+        w.Write(76u); // 40-byte header + 16-byte SFI0 + 20-byte SHDR
+        w.Write(2u);
+        w.Write(40u);
+        w.Write(56u);
+        w.Write("SFI0"u8);
+        w.Write(8u);
+        w.Write(0x2000UL);
+        w.Write("SHDR"u8);
+        w.Write(12u);
+        w.Write(0x00010050u); // vs_5_0
+        w.Write(3u); // total token count
+        w.Write(0x0100003Eu); // ret (opcode 62, length 1)
+
+        var file = new DxbcFile();
+        file.Load(ms.ToArray());
+        Assert.Equal(0x2000UL, file.ShaderInfo!.FeatureFlags);
+        Assert.NotNull(file.Shader);
+        Assert.Equal("vs_5_0", file.Shader!.ShaderModel);
+        Assert.Equal(2, file.Chunks.Count);
+        Assert.Equal(1, file.Shader.InstructionCount);
     }
 
     [Fact]

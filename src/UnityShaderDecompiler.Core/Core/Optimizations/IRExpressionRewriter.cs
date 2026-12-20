@@ -23,6 +23,7 @@ public static class IRExpressionRewriter
             IRExpression.BinaryExpression be => new IRExpression.BinaryExpression
             {
                 Operation = be.Operation,
+                FloatOperands = be.FloatOperands,
                 Left = Rewrite(be.Left, transform)!,
                 Right = Rewrite(be.Right, transform)!,
             },
@@ -37,6 +38,7 @@ public static class IRExpressionRewriter
 
             IRExpression.FusedMultiplyAddExpression fma => new IRExpression.FusedMultiplyAddExpression
             {
+                FloatOperands = fma.FloatOperands,
                 A = Rewrite(fma.A, transform)!,
                 B = Rewrite(fma.B, transform)!,
                 C = Rewrite(fma.C, transform)!,
@@ -122,7 +124,7 @@ public static class IRExpressionRewriter
     private static IRExpression RebuildIntrinsic(
         IRExpression.IntrinsicExpression ie, Func<IRExpression, IRExpression> transform)
     {
-        var rebuilt = new IRExpression.IntrinsicExpression { Intrinsic = ie.Intrinsic };
+        var rebuilt = new IRExpression.IntrinsicExpression { Intrinsic = ie.Intrinsic, FloatOperands = ie.FloatOperands };
 
         foreach (IRExpression arg in ie.Arguments)
             rebuilt.Arguments.Add(Rewrite(arg, transform)!);

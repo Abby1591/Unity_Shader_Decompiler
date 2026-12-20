@@ -11,7 +11,13 @@
 Unity ships shaders as LZ4-compressed blobs of stripped D3D11 DXBC bytecode.
 This project accepts `Shader` JSON exports from [AssetStudio](https://github.com/Perfare/AssetStudio)
 or AssetRipper, recovers the serialized ShaderLab metadata, and
-decompiles every shipped GPU program through a typed SSA IR into per-pass HLSL.
+decompiles supported D3D11 GPU programs through a typed SSA IR into per-pass HLSL.
+
+The checked-in golden corpus uses Unity 6 (6000.3 D3D11). Additional recovery
+paths target serialized formats observed in Unity 2021.3, including segmented
+blobs, program-local reflection metadata and experimental exact variant plans.
+See [Unity 2021 recovery extensions](docs/unity-2021-recovery.md) for the
+implementation, workflow, and validation boundaries.
 
 > Not affiliated with, sponsored by, or endorsed by Unity Technologies.
 
@@ -19,6 +25,11 @@ decompiles every shipped GPU program through a typed SSA IR into per-pass HLSL.
 
 - **Complete ShaderLab output** — shader name, properties and defaults,
   fallback, custom editor, tags, LOD, render state, subshaders, and passes.
+- **Segmented D3D11 extraction** — select the D3D11 platform, validate LZ4
+  segment bounds and relocate subprogram table entries into a flat blob.
+- **Program-local metadata recovery** — recover available parameter records,
+  texture/sampler and read-only buffer bindings, and supported typed cbuffer
+  layouts without guessing slots from property order.
 - **Readable HLSL** — cbuffers with `packoffset`, textures and samplers, input
   and output structs, vertex/fragment entry points, expressions, control flow,
   and intrinsics.
@@ -28,9 +39,15 @@ decompiles every shipped GPU program through a typed SSA IR into per-pass HLSL.
 - **Unity-aware reconstruction** — restores macros such as
   `UnityObjectToClipPos`, reconstructs matrix multiplies, and rewrites lit
   passes back to `#pragma surface` form when they match.
-- **Verified against the original bytecode** — emitted passes are recompiled
-  with `d3dcompiler` and their signatures are matched against the shipped
-  subprograms.
+- **Word-accurate recovery** — preserve signed/unsigned opcode domains,
+  immediate constants, masks, operand modifiers, explicit texture LOD, SSA
+  merge placement, supported UAV/atomic and structured-buffer operations.
+- **Experimental exact variant dispatch** — inventory observed states, validate
+  stage chains and emit guarded cases with independent resource scopes;
+  unresolved states are not silently substituted.
+- **Verification tools** — recompile emitted passes with `d3dcompiler` and
+  compare signatures and metadata with the shipped subprograms. A matching
+  signature is not proof of GPU or source-level equivalence.
 - **Debuggable** — dump the IR after every phase and write per-subprogram
   `.bin`, `.dxbc`, and disassembly artifacts.
 
@@ -82,7 +99,8 @@ Forty-eight complete examples are checked in under
 
 - **[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)** — build
   and run the decompiler.
-- **Python 3.10+** with [`lz4`](https://pypi.org/project/lz4/) — Stage 0 only.
+- **Python 3.10+** with [`lz4`](https://pypi.org/project/lz4/) — Stage 0,
+  optional variant analysis and Python tests.
 - **Windows** with `d3dcompiler_47.dll` — verification modes only.
 
 The core pipeline is platform-neutral. Only `--disasm`,
@@ -90,8 +108,9 @@ The core pipeline is platform-neutral. Only `--disasm`,
 `--strip-survivors`, and `--faithfulness-test` call into the native D3D
 compiler.
 
-The only NuGet dependency is
-[`Vortice.D3DCompiler`](https://github.com/amerkoleci/Vortice.Windows) 3.8.3.
+The core uses
+[`Vortice.D3DCompiler`](https://github.com/amerkoleci/Vortice.Windows) 3.8.3;
+the CLI uses `System.CommandLine` 3.0.0. Test dependencies are restored by .NET.
 The Unity shader-blob reader is vendored AssetStudio code in
 `src/UnityShaderDecompiler.Core/Unity/Blob/`.
 
@@ -102,7 +121,7 @@ git clone https://github.com/Abby1591/Unity_Shader_Decompiler.git
 cd Unity_Shader_Decompiler
 
 pip install lz4
-python Extract.py shaders_json/Corpus_01 Properties.json
+python Extract.py "shaders_json/Corpus_01 Properties.json"
 ```
 
 Extraction accepts legacy and current parameter-offset fields without rewriting
@@ -112,15 +131,15 @@ the source JSON. Missing or invalid offsets and conflicting schema aliases fail 
 
 | File | Contents |
 | --- | --- |
-| `blob.bin` | `m_CompressedBlob`, base64-decoded and LZ4-decompressed |
-| `metadata.json` | flattened `m_ParsedForm`: properties, subshaders, render state, cbuffer layouts |
+| `blob.bin` | D3D11 bytes, base64-decoded and LZ4-decompressed; multiple segments flattened and table offsets relocated |
+| `metadata.json` | flattened `m_ParsedForm`, program indices, supported parameter records, resource bindings and cbuffer layouts |
 | `dummy.shader` | optional plain-text reference from `shaders_dummy/`, when a match exists |
 
 Then build and run the decompiler:
 
 ```bash
 dotnet build UnityShaderDecompiler.sln
-dotnet run --project "src/UnityShaderDecompiler.Cli/UnityShaderDecompiler.Cli.csproj" -- Output/Corpus_01 Properties
+dotnet run --project "src/UnityShaderDecompiler.Cli/UnityShaderDecompiler.Cli.csproj" -- "Output/Corpus_01 Properties"
 ```
 
 The result is written to `src/UnityShaderDecompiler.Cli/Output/Corpus_01 Properties.shader`.
@@ -132,13 +151,13 @@ sibling `metadata.json`:
 
 ```bash
 # Stage 0 output folder
-dotnet run --project "src/UnityShaderDecompiler.Cli/UnityShaderDecompiler.Cli.csproj" -- Output/Corpus_01 Properties
+dotnet run --project "src/UnityShaderDecompiler.Cli/UnityShaderDecompiler.Cli.csproj" -- "Output/Corpus_01 Properties"
 
 # Bare blob.bin with metadata.json next to it
 dotnet run --project "src/UnityShaderDecompiler.Cli/UnityShaderDecompiler.Cli.csproj" -- path/to/blob.bin
 
 # Write output somewhere other than the project-local Output/
-dotnet run --project "src/UnityShaderDecompiler.Cli/UnityShaderDecompiler.Cli.csproj" -- Output/Corpus_01 Properties --out-root ./decompiled
+dotnet run --project "src/UnityShaderDecompiler.Cli/UnityShaderDecompiler.Cli.csproj" -- "Output/Corpus_01 Properties" --out-root ./decompiled
 
 # Show help and all available options
 dotnet run --project "src/UnityShaderDecompiler.Cli/UnityShaderDecompiler.Cli.csproj" -- --help
@@ -153,6 +172,7 @@ directory and then one level up.
 | --- | --- |
 | `--help` / `-h` / `-?` | Show help and all available options |
 | `--out-root <dir>` | Write the `.shader` and subprogram artifacts to `<dir>` |
+| `--compact-log` | Suppress large routine IR/instruction dumps while retaining progress and diagnostics |
 | `--dump-stages` | Print the IR after every pipeline phase |
 | `--save-subprograms` | Write per-subprogram `.bin`, `.dxbc`, and disassembly files |
 | `--no-surface-shaders` | Emit raw HLSLPROGRAM passes instead of surface-shader form |
@@ -182,6 +202,10 @@ and spaces are stripped).
 | --- | --- |
 | `<folder>` / `<blob.bin>` (positional) | Stage 0 output folder, or a `blob.bin` with a sibling `metadata.json` |
 | `--out-root <dir>` | Write `.shader` output and subprogram artifacts to `<dir>` instead of the project-local `Output/` |
+| `--compact-log` | Omit routine full IR and instruction dumps; explicitly requested stage dumps remain available |
+| `--exact-variant-plan <file>` | Experimental, hash-bound observed-state plan (C# reader supports schemas 1–5); see the recovery guide |
+| `--exact-variant-probe <N>` | Requires a plan; emit the case at zero-based ordinal N in each nonempty pass, without guarded dispatch |
+| `--exact-variant-full-scan` | Requires a plan; run the all-program IR/AST scan for diagnostic comparison |
 | `--dump-stages` | Print a full IR snapshot after every pipeline phase and every optimization pass |
 | `--dump-keywords` | Print each subprogram's global and local keyword sets |
 | `--fail-on-error` | Stop as soon as a subprogram encounters a decompilation error |
@@ -200,6 +224,24 @@ and spaces are stripped).
 
 </details>
 
+### Experimental exact variants
+
+The default path remains the recommended starting point. For an explicit
+variant inventory and a single exact-case probe using the included corpus:
+
+```bash
+python Extract.py "shaders_json/Corpus_01 Properties.json"
+python tools/prepare_exact_variants.py "shaders_json/Corpus_01 Properties.json" "Output/Corpus_01 Properties/blob.bin" --out "Output/Corpus_01 Properties/exact.json"
+dotnet run -c Release --project "src/UnityShaderDecompiler.Cli/UnityShaderDecompiler.Cli.csproj" -- "Output/Corpus_01 Properties" --compact-log --exact-variant-plan "Output/Corpus_01 Properties/exact.json" --exact-variant-probe 0 --out-root "Output/ExactProbe"
+```
+
+Omit the probe option to emit guarded cases. A plan with no usable cases for
+a nonempty pass is rejected; unmatched states in guarded output trigger a
+preprocessor error. The plan does not recover the original Unity keyword
+pragmas or enumerate all states that were never compiled. Do not edit the
+blob or metadata after preparing the plan. See the [full variant workflow and
+schema limits](docs/unity-2021-recovery.md#experimental-exact-variant-plans).
+
 ## How it works
 
 ```
@@ -208,8 +250,9 @@ AssetStudio / AssetRipper JSON export
        └─ Stage 1: DXBC → typed IR → SSA → optimize → HLSL AST → .shader
 ```
 
-1. **Extract** the compressed blob and flatten `m_ParsedForm` into
-   `metadata.json`.
+1. **Extract** the D3D11 segments, flatten their entry table, and flatten
+   `m_ParsedForm` into `metadata.json`. Decode referenced parameter records
+   and associate them with their pass, stage and program index.
 2. **Parse** the DXBC container, its typed chunks, and the SM4/SM5 instruction
    stream.
 3. **Rebuild** a typed SSA IR, optimize it to a fixed point, recognize shader
@@ -247,10 +290,11 @@ Each subprogram goes through `IRPipeline` (`DXBC/IR/IRPipeline.cs`):
 10. **Metadata binding** — attach RDEF/ISGN/OSGN symbolic names to the IR.
 11. **AST build** — one function node per subprogram; the
     Shader/SubShader/Pass shell comes from `metadata.json`.
-12. **Pass and variant recovery** — `BuildVariantPasses` groups subprograms
-    into passes. Unity serializes them pass-by-pass, so a stage regression
-    marks a pass boundary. Vertex and fragment variants are paired by
-    interpolator hand-off signature, and byte-identical pairs are deduplicated.
+12. **Pass and variant recovery** — the default `BuildVariantPasses` path
+    groups programs and pairs vertex/fragment variants by interpolator
+    hand-off signature. Experimental exact plans use serialized pass/stage
+    references and validated keyword sets instead. Equivalent rendered bodies
+    can share guards without changing default first-match ordering.
 13. **Pretty print** — emit properties, tags, LOD, render state,
     `HLSLPROGRAM` blocks, structs, resources, and function bodies.
 14. **Surface-shader recognition** — rewrite a pass to `#pragma surface` form
@@ -294,11 +338,26 @@ D3D checks):
 dotnet test UnityShaderDecompiler.sln --filter "Category!=D3D"
 ```
 
+The self-contained Python unit tests cover Stage 0 schemas, segmented blobs,
+parameter records, typed binding metadata, variant inventory, planning,
+exact handoff and gap audits:
+
+```bash
+python -m pip install lz4
+python -m unittest discover -s tests -p "test_*.py"
+```
+
+CI runs this Python discovery command in a separate job. These unit tests
+do not launch Unity or require game files.
+
 The end-to-end Python runners exercise Stage 0 plus the CLI:
 
 ```bash
 # Every shader in the checked-in Unity 6 corpus (Stage 0 + CLI)
 python tests/e2e/test_corpus_shaders.py
+
+# Independent metadata/render-state comparison against the corpus source
+python tests/e2e/test_source_fidelity.py
 
 # Every extracted shader folder in Output/ (Windows + d3dcompiler)
 python tests/e2e/test_faithfulness.py
@@ -307,8 +366,8 @@ python tests/e2e/test_faithfulness.py
 python tests/e2e/test_faithfulness.py --filter Corpus_05
 ```
 
-Both default to
-`src/UnityShaderDecompiler.Cli/bin/Debug/net10.0/Shader Decompiler.exe`; pass
+The end-to-end runners default to the Debug CLI build
+(`src/UnityShaderDecompiler.Cli/bin/Debug/net10.0/Shader Decompiler.exe`); pass
 `--parser` to point somewhere else.
 
 Additional verification modes live on the CLI. Run them from the repository
@@ -325,11 +384,23 @@ root, prefixing each with
 
 ## Limitations
 
-- Targets Unity 6 (6000.3) D3D11 shader blobs. The vendored blob reader also
-  accepts the older serialized layouts used by earlier Unity releases.
-- Vertex and fragment stages are fully reconstructed. Hull, geometry, domain,
-  and compute programs are parsed and IR-built, but the AST/emit path mainly
-  targets vertex/fragment; other stages attach by serialization order.
+- The checked-in golden corpus is Unity 6 (6000.3), with additional recovery
+  for Unity 2021.3 D3D11 export layouts. Support depends on actual serialized
+  data and available metadata, not on the Unity version label alone.
+- The flattened entry table uses the Unity 2019.3+ 12-byte entry format;
+  earlier segmented layouts and unknown parameter record versions are not
+  inferred.
+- Vertex/fragment are the primary reconstruction targets. The default path
+  also handles other supported stages, while experimental schema-5 plans
+  support selected geometry or hull/domain chains. This is not a guarantee of
+  general multistage or compute reconstruction.
+- Exact plans deliberately omit unsupported or ambiguous states. Stage-domain
+  projections, special cbuffer layouts and advanced stage chains require
+  additional evidence. No general Vulkan, GLES, DXIL, Metal or Android shader
+  conversion is provided.
+- Original source names, comments, macros and eliminated computations may be
+  unrecoverable. HLSL that recompiles with matching signatures is not proof
+  of identical arithmetic, resources, rendering or runtime behavior.
 - Surface-shader rewrites are gated on recompiled signature matches. Passes
   that do not match are emitted as HLSLPROGRAM.
 - Passes declared in metadata with no compiled DX11 variants in the blob are
@@ -342,8 +413,12 @@ root, prefixing each with
   preparation, backend selection, FXC/DXC compile, reflection, stripping, and
   what that leaves in the bytecode this decompiler reads.
 - [`docs/shader_parser_spec.md`](docs/shader_parser_spec.md) —
-  implementation-grade parser spec with every fact labeled PROVEN, STRONGLY
-  INFERRED, POSSIBLE, or UNKNOWN.
+  implementation-grade compiler/IPC parser spec with every fact labeled PROVEN,
+  STRONGLY INFERRED, POSSIBLE, or UNKNOWN.
+- [`docs/unity-2021-recovery.md`](docs/unity-2021-recovery.md) — player/export
+  extraction, program-local metadata, DXBC/IR corrections, exact-plan workflow,
+  supported layouts and validation checklist.
+- [`docs/future_features.md`](docs/future_features.md) — deferred design work.
 
 ## Project layout
 
@@ -361,11 +436,18 @@ root, prefixing each with
 │   ├── metadata.py                  m_ParsedForm → metadata.json
 │   ├── dummy.py                     matching .shader reference lookup
 │   ├── lz4util.py                   LZ4 decompression wrapper
+│   ├── parameter_blob.py            program-local parameter record decoding
+│   ├── variant_manifest.py          observed variant inventory
+│   ├── variant_plan.py              stage-aware dry-run planning
+│   ├── exact_variant_plan.py        compact schema-1 handoff
+│   ├── variant_gap_audit.py         unresolved-state evidence
 │   └── Reader.py                    little-endian BinaryReader
 │
 ├── src/
 │   ├── UnityShaderDecompiler.Core/  parsing, IR, optimization, HLSL emission
 │   │   ├── Decompiler.cs            Reusable, in-process pipeline API
+│   │   ├── Decompiler.ExactVariants.cs  exact case validation/attachment
+│   │   ├── ExactVariantPlan.cs      plan loader and schema constraints
 │   │   ├── Core/
 │   │   │   ├── Analysis/            SSA, dominators, phi insertion, def-use
 │   │   │   ├── Hlsl/                AST, pretty printer, surface recognition
@@ -385,14 +467,16 @@ root, prefixing each with
 │       ├── Program.cs               CLI dispatch
 │       └── Verification/            spec vectors, faithfulness, recompile checks
 │
+├── tools/                           variant inventory, planning and audit CLIs
 ├── tests/
+│   ├── test_*.py                    self-contained Python unit tests
 │   ├── UnityShaderDecompiler.Tests/ xUnit regression suite (`dotnet test`)
 │   ├── e2e/                         Python end-to-end runners (Stage 0 + CLI)
 │   └── Fixtures/                    checked-in blob.bin + metadata.json fixtures
 │
 ├── docs/                            reverse-engineering notes and parser spec
-├── samples/                         39 checked-in example decompilations
-├── shaders_json/                    39 AssetStudio JSON exports
+├── samples/                         48 checked-in example decompilations
+├── shaders_json/                    48 shader JSON exports
 ├── shaders_dummy/                   reference shaders and Source/
 └── Output/                          generated Stage 0 output (not checked in)
 ```
@@ -409,7 +493,11 @@ Issues and pull requests are welcome.
 - Improve the AST path for hull, geometry, domain, and compute stages.
 
 If you change the pretty printer or surface-shader recognition, keep
-`dotnet test` and `--recompile-verify-all` green.
+`dotnet test` and `--recompile-verify-all` green. Run the Python unit tests
+when changing extraction or planning. Add targeted regression coverage and
+review golden differences against source/metadata/bytecode evidence rather
+than updating samples merely to make assertions pass. Do not include raw
+game assets, recovered third-party shader code, or generated output in a PR.
 
 ## Credits
 

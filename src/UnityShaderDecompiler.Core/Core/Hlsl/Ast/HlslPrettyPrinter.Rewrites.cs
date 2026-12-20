@@ -53,7 +53,7 @@ public static partial class HlslPrettyPrinter
             // constructor) — a bare register read extract (E = "r4_xyzw_5")
             // has no `(` and is left alone (it is already as compact as the
             // direct resolve would be).
-            if (!m.Success || !m.Groups["expr"].Value.Contains('('))
+            if (!m.Success || ctx.IntegerLocals.ContainsKey(m.Groups["dest"].Value) || !m.Groups["expr"].Value.Contains('('))
             {
                 result.Add(lines[i]);
                 i++;
@@ -64,7 +64,7 @@ public static partial class HlslPrettyPrinter
             while (j < lines.Count)
             {
                 System.Text.RegularExpressions.Match m2 = ExtractChainPattern.Match(lines[j]);
-                if (!m2.Success || m2.Groups["expr"].Value != m.Groups["expr"].Value)
+                if (!m2.Success || ctx.IntegerLocals.ContainsKey(m2.Groups["dest"].Value) || m2.Groups["expr"].Value != m.Groups["expr"].Value)
                     break;
                 j++;
             }
